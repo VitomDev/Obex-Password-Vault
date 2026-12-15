@@ -755,6 +755,11 @@ void MainWindow::Import() {
         vault_.entries.push_back(std::move(e));
         ++added;
     }
+    // The dedup set held copies of every password: wipe them before freeing.
+    for (const auto& item : existing) {
+        auto& t = const_cast<std::tuple<std::wstring, std::wstring, std::wstring, std::wstring>&>(item);
+        Wipe(std::get<0>(t)); Wipe(std::get<1>(t)); Wipe(std::get<2>(t)); Wipe(std::get<3>(t));
+    }
     existing.clear();
     if (added > 0 && !SaveVault()) {
         report(L"Couldn't save the vault file.", true);

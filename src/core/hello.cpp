@@ -20,6 +20,15 @@ using winrt::Windows::Security::Cryptography::CryptographicBuffer;
 
 constexpr wchar_t kCredentialName[] = L"Obex Password Vault";
 
+// Secondary DPAPI entropy: a file protected with it only unprotects when the
+// same entropy is supplied, so another app cannot read hello.dat by calling
+// CryptUnprotectData on its own. Fixed and compiled in, as DPAPI intends.
+constexpr uint8_t kDpapiEntropy[] = {0x4f, 0x62, 0x65, 0x78, 0x48, 0x65, 0x6c, 0x6c,
+                                     0x6f, 0x76, 0x31, 0xa7, 0x3c, 0xd9, 0x5e, 0x12};
+DATA_BLOB EntropyBlob() {
+    return DATA_BLOB{static_cast<DWORD>(sizeof(kDpapiEntropy)), const_cast<BYTE*>(kDpapiEntropy)};
+}
+
 Key KeyFromSignature(std::span<const uint8_t> signature) {
     const Bytes digest = Hash(HashAlgorithm::Sha256, signature);
     Key key{};
@@ -84,8 +93,9 @@ std::optional<HelloState> LoadHelloState(const std::filesystem::path& path) {
     if (!file) return std::nullopt;
     Bytes data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     DATA_BLOB in{static_cast<DWORD>(data.size()), data.data()};
+    DATA_BLOB entropy = EntropyBlob();
     DATA_BLOB out{};
-    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return std::nullopt;
+    if (!CryptUnprotectData(&in, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return std::nullopt;
     std::optional<HelloState> state;
     if (out.cbData == sizeof(HelloState)) {
         state.emplace();
@@ -98,8 +108,9 @@ std::optional<HelloState> LoadHelloState(const std::filesystem::path& path) {
 
 bool SaveHelloState(const std::filesystem::path& path, const HelloState& state) {
     DATA_BLOB in{sizeof(HelloState), reinterpret_cast<BYTE*>(const_cast<HelloState*>(&state))};
+    DATA_BLOB entropy = EntropyBlob();
     DATA_BLOB out{};
-    if (!CryptProtectData(&in, L"Obex", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
+    if (!CryptProtectData(&in, L"Obex", &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     std::ofstream file(path, std::ios::binary | std::ios::trunc);

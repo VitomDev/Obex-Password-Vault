@@ -49,6 +49,7 @@ Bytes RandomBytes(size_t count) {
 }
 
 uint32_t RandomBelow(uint32_t bound) {
+    if (bound == 0) return 0;  // No value is in [0, 0); avoids a divide by zero.
     // Rejection sampling keeps every value equally likely.
     const uint32_t limit = UINT32_MAX - UINT32_MAX % bound;
     uint32_t value;

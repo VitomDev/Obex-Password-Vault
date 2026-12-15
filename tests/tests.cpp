@@ -79,6 +79,12 @@ TEST(Pbkdf2KnownVector) {
     CHECK(ToHex(key) == L"55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
 }
 
+TEST(RandomBelowBounds) {
+    CHECK(RandomBelow(0) == 0);  // No value is in [0, 0); must not divide by zero.
+    for (int i = 0; i < 1000; ++i) CHECK(RandomBelow(1) == 0);
+    for (int i = 0; i < 1000; ++i) CHECK(RandomBelow(7) < 7);
+}
+
 TEST(AesGcmRoundTripAndTamper) {
     Key key{};
     RandomBytes(key);
