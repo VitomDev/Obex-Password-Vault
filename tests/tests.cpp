@@ -316,6 +316,33 @@ TEST(EntriesSerialization) {
     CHECK(!ParseEntries(std::span(data).first(data.size() - 1), parsed));
 }
 
+TEST(EntryIdentity) {
+    // Three equal entries: only the id tells them apart.
+    std::vector<Entry> entries{{L"Twin", L"", L"u", L"p", L"", 1, 1}, {L"Twin", L"", L"u", L"p", L"", 1, 1}, {L"Twin", L"", L"u", L"p", L"", 1, 1}};
+    const uint64_t id = entries[1].id;
+    CHECK(id != 0 && entries[0].id != id && entries[2].id != id && entries[0].id != entries[2].id);
+    const Entry copy = entries[1];
+    CHECK(copy.id == id);  // Editing works on a copy that is moved back.
+
+    // An import and a quick save while a dialog is open or an edit is going on.
+    entries[1].notes = L"mine";
+    for (int i = 0; i < 100; ++i) entries.push_back({L"Entry " + std::to_wstring(i), L"", L"", L"", L"", 0, 0});
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.name < b.name; });
+    Entry* found = FindEntry(entries, id);
+    CHECK(found && found->notes == L"mine");
+    entries.erase(entries.begin() + (found - entries.data()));
+    CHECK(entries.size() == 102);
+    CHECK(!FindEntry(entries, id));
+    CHECK(std::count_if(entries.begin(), entries.end(), [](const Entry& e) { return e.name == L"Twin" && e.password == L"p"; }) == 2);
+
+    // Not in the file, and a vault opened again never matches an old id.
+    CHECK(!FindEntry(entries, 0));
+    std::vector<Entry> parsed;
+    CHECK(ParseEntries(SerializeEntries(entries), parsed));
+    CHECK(parsed.size() == entries.size() && !FindEntry(parsed, entries[0].id));
+    CHECK(SerializeEntries(parsed) == SerializeEntries(entries));
+}
+
 TEST(CsvParsing) {
     const auto rows = ParseCsv(L"﻿a,\"b,c\",\"d \"\"q\"\"\"\r\n\"multi\nline\",,x\n\n");
     CHECK(rows.size() == 2);

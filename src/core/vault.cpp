@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -89,6 +90,16 @@ void KeepBackup(const fs::path& file, const fs::path& dir, int keep) {
 }
 
 }  // namespace
+
+uint64_t NewEntryId() {
+    static std::atomic<uint64_t> last{0};
+    return ++last;
+}
+
+Entry* FindEntry(std::vector<Entry>& entries, uint64_t id) {
+    const auto found = std::find_if(entries.begin(), entries.end(), [id](const Entry& e) { return e.id == id; });
+    return found != entries.end() ? &*found : nullptr;
+}
 
 void Entry::Wipe() {
     for (std::wstring* field : {&name, &url, &username, &password, &notes}) {

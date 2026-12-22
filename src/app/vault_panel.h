@@ -23,8 +23,8 @@ public:
     void Reset();
     void FocusSearch();
     void Reload();
-    // Selects the entry with this name, e.g. one just added.
-    void SelectNamed(const std::wstring& name);
+    // Selects this entry, e.g. one just added.
+    void SelectEntry(uint64_t id);
     bool IsEditing() const { return editing_; }
 
     void OnDefault() override;
@@ -39,7 +39,7 @@ private:
     LRESULT OnMessage(UINT message, WPARAM wParam, LPARAM lParam, bool& handled) override;
 
     void Filter();
-    void Select(int entry);
+    void Select(uint64_t entry);
     void ShowEntry();
     void StartEdit(bool isNew);
     void SaveEdit();
@@ -51,8 +51,8 @@ private:
     Entry* Current();
 
     std::vector<Entry>* entries_ = nullptr;
-    std::vector<int> visible_;
-    int selected_ = -1;
+    std::vector<int> visible_;  // Positions in entries_, renewed by Filter()
+    uint64_t selected_ = 0;     // Id of the entry shown or edited; 0 is none
     bool editing_ = false;
     bool isNew_ = false;
     bool reveal_ = false;

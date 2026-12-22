@@ -124,7 +124,7 @@ void VaultPanel::CreateControls() {
 
 void VaultPanel::SetEntries(std::vector<Entry>* entries) {
     entries_ = entries;
-    selected_ = -1;
+    selected_ = 0;
     SetEditing(false);
     SetText(kSearch, L"");
     Reload();
@@ -132,7 +132,7 @@ void VaultPanel::SetEntries(std::vector<Entry>* entries) {
 
 void VaultPanel::Reset() {
     entries_ = nullptr;
-    selected_ = -1;
+    selected_ = 0;
     editing_ = false;
     isNew_ = false;
     for (int id : {kSearch, kName, kUrl, kUser, kPassword, kNotes}) WipeText(id);
@@ -151,12 +151,10 @@ void VaultPanel::Reload() {
     Filter();
 }
 
-void VaultPanel::SelectNamed(const std::wstring& name) {
+void VaultPanel::SelectEntry(uint64_t id) {
     if (!entries_ || editing_) return;
     SetText(kSearch, L"");
-    for (int i = 0; i < static_cast<int>(entries_->size()); ++i) {
-        if ((*entries_)[i].name == name) selected_ = i;
-    }
+    selected_ = id;
     Filter();
 }
 
@@ -176,11 +174,11 @@ void VaultPanel::Filter() {
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     for (size_t i = 0; i < visible_.size(); ++i) SendMessageW(list, LB_ADDSTRING, 0, static_cast<LPARAM>(i));
-    const auto found = std::find(visible_.begin(), visible_.end(), selected_);
+    const auto found = std::find_if(visible_.begin(), visible_.end(), [this](int i) { return (*entries_)[i].id == selected_; });
     if (found != visible_.end()) {
         SendMessageW(list, LB_SETCURSEL, found - visible_.begin(), 0);
     } else if (!editing_) {
-        selected_ = -1;
+        selected_ = 0;
     }
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(list, nullptr, TRUE);
@@ -188,10 +186,10 @@ void VaultPanel::Filter() {
 }
 
 Entry* VaultPanel::Current() {
-    return entries_ && selected_ >= 0 && selected_ < static_cast<int>(entries_->size()) ? &(*entries_)[selected_] : nullptr;
+    return entries_ && selected_ ? FindEntry(*entries_, selected_) : nullptr;
 }
 
-void VaultPanel::Select(int entry) {
+void VaultPanel::Select(uint64_t entry) {
     selected_ = entry;
     reveal_ = false;
     error_.clear();
@@ -225,7 +223,7 @@ void VaultPanel::StartEdit(bool isNew) {
     isNew_ = isNew;
     error_.clear();
     if (isNew) {
-        selected_ = -1;
+        selected_ = 0;
         SendMessageW(Item(kList), LB_SETCURSEL, static_cast<WPARAM>(-1), 0);
         for (int id : {kName, kUrl, kUser, kPassword, kNotes}) SetText(id, L"");
         if (onGenerate) SetText(kPassword, onGenerate());
@@ -238,6 +236,7 @@ void VaultPanel::StartEdit(bool isNew) {
 }
 
 void VaultPanel::SaveEdit() {
+    if (!entries_) return;
     std::wstring name = Trim(GetText(kName));
     const std::wstring url = Trim(GetText(kUrl));
     if (name.empty()) name = url;
@@ -257,8 +256,8 @@ void VaultPanel::SaveEdit() {
     entry.modified = UnixNow();
     if (isNew_ || !Current()) {
         entry.created = entry.modified;
+        selected_ = entry.id;
         entries_->push_back(std::move(entry));
-        selected_ = static_cast<int>(entries_->size()) - 1;
     } else {
         Current()->Wipe();
         *Current() = std::move(entry);
@@ -268,18 +267,11 @@ void VaultPanel::SaveEdit() {
     } else {
         error_.clear();
     }
-    // Keep the saved entry selected after sorting.
-    const std::wstring savedName = Current()->name;
-    const int64_t savedTime = Current()->modified;
     SetEditing(false);
     isNew_ = false;
     reveal_ = false;
-    std::stable_sort(entries_->begin(), entries_->end(), Before);
-    for (int i = 0; i < static_cast<int>(entries_->size()); ++i) {
-        if ((*entries_)[i].name == savedName && (*entries_)[i].modified == savedTime) selected_ = i;
-    }
     SetText(kSearch, L"");
-    Filter();
+    Reload();
 }
 
 void VaultPanel::CancelEdit() {
@@ -287,23 +279,37 @@ void VaultPanel::CancelEdit() {
     isNew_ = false;
     reveal_ = false;
     error_.clear();
-    ShowEntry();
+    Reload();  // Quick saves made during the edit aren't in the list yet.
     SetFocus(Item(kList));
 }
 
 void VaultPanel::Delete() {
-    Entry* e = Current();
+    const Entry* e = Current();
     if (!e) return;
+    const uint64_t id = e->id;
     const std::wstring question = L"Delete “" + e->name + L"”?";
     if (!Confirm(GetAncestor(window_, GA_ROOT), question.c_str(), L"Its password and notes are removed from your vault. This can't be undone.",
                  L"Delete")) {
         return;
     }
-    e->Wipe();
-    entries_->erase(entries_->begin() + selected_);
-    selected_ = -1;
-    if (onChanged && !onChanged()) error_ = L"Couldn't save the vault file.";
-    Filter();
+    // While the question was open the vault may have locked (nothing is deleted
+    // then) or a quick save may have moved the entries and the selection.
+    Entry* target = entries_ ? FindEntry(*entries_, id) : nullptr;
+    if (!target) return;
+    Entry removed = *target;
+    target->Wipe();
+    entries_->erase(entries_->begin() + (target - entries_->data()));
+    error_.clear();
+    if (onChanged && !onChanged()) {
+        // Still in the file: keep showing it.
+        entries_->push_back(std::move(removed));
+        selected_ = id;
+        error_ = L"Couldn't save the vault file. Nothing was deleted.";
+    } else {
+        removed.Wipe();
+        if (selected_ == id) selected_ = 0;
+    }
+    Reload();
 }
 
 void VaultPanel::Copy(int field, int button) {
@@ -521,7 +527,7 @@ void VaultPanel::OnDefault() {
         if (focus != Item(kNotes)) SaveEdit();
     } else if (focus == Item(kSearch) && !visible_.empty()) {
         SendMessageW(Item(kList), LB_SETCURSEL, 0, 0);
-        Select(visible_[0]);
+        Select((*entries_)[visible_[0]].id);
         SetFocus(Item(kList));
     } else if (focus == Item(kList) && Current()) {
         Copy(kPassword, kCopyPassword);
@@ -545,7 +551,7 @@ void VaultPanel::OnCommand(int id, int code) {
         case kList:
             if (code == LBN_SELCHANGE) {
                 const LRESULT index = SendMessageW(Item(kList), LB_GETCURSEL, 0, 0);
-                if (index >= 0 && index < static_cast<LRESULT>(visible_.size())) Select(visible_[index]);
+                if (index >= 0 && index < static_cast<LRESULT>(visible_.size())) Select((*entries_)[visible_[index]].id);
             } else if (code == LBN_DBLCLK && Current()) {
                 Copy(kPassword, kCopyPassword);
             }

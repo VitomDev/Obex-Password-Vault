@@ -9,6 +9,8 @@
 
 namespace obex {
 
+uint64_t NewEntryId();  // Never 0
+
 struct Entry {
     std::wstring name;
     std::wstring url;
@@ -17,9 +19,16 @@ struct Entry {
     std::wstring notes;
     int64_t created = 0;   // Unix seconds
     int64_t modified = 0;
+    // Tells entries apart while Obex runs, even with equal fields. Copies keep
+    // it; it's never saved, and opening the vault again gives new ones.
+    uint64_t id = NewEntryId();
 
     void Wipe();
 };
+
+// The entry with this id, or null. Positions change with every sort, import
+// or quick save; ids don't.
+Entry* FindEntry(std::vector<Entry>& entries, uint64_t id);
 
 // A random 24-character code in groups of four: K7QM-2XRP-9WFD-...
 std::wstring NewRecoveryCode();

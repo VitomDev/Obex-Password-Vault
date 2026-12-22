@@ -486,9 +486,9 @@ void MainWindow::MasterEntered() {
 
 void MainWindow::AfterUnlock() {
     lastActivity_ = GetTickCount64();
-    std::wstring added;
+    uint64_t added = 0;
     if (pendingEntry_) {
-        added = pendingEntry_->name;
+        added = pendingEntry_->id;
         vault_.entries.push_back(std::move(*pendingEntry_));
         pendingEntry_.reset();
         SaveVault();
@@ -496,7 +496,7 @@ void MainWindow::AfterUnlock() {
     vaultPanel_.SetEntries(&vault_.entries);
     password_.SetMode(PasswordPanel::Mode::Unlock);
     ShowScreen(Screen::Vault);
-    if (!added.empty()) vaultPanel_.SelectNamed(added);
+    if (added) vaultPanel_.SelectEntry(added);
 }
 
 void MainWindow::ShowQuick() {
@@ -530,6 +530,7 @@ void MainWindow::SaveQuickEntry(Entry entry) {
     entry.created = entry.modified = UnixNow();
     if (vault_.IsOpen() && pending_ == Pending::None) {
         const std::wstring name = entry.name;
+        const uint64_t id = entry.id;
         vault_.entries.push_back(std::move(entry));
         if (!SaveVault()) {
             quick_.SetStatus(L"Couldn't save the vault file.", true);
@@ -537,7 +538,7 @@ void MainWindow::SaveQuickEntry(Entry entry) {
         }
         if (!vaultPanel_.IsEditing()) {
             vaultPanel_.Reload();
-            vaultPanel_.SelectNamed(name);
+            vaultPanel_.SelectEntry(id);
         }
         lastActivity_ = GetTickCount64();
         quick_.Saved(name);
