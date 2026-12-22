@@ -69,12 +69,14 @@ std::wstring TrayApp::RegisterHotkey() {
 }
 
 void TrayApp::AddTrayIcon() {
+    HICON icon = icon_.hIcon;  // Already loaded when Explorer restarts.
+    if (!icon) LoadIconMetric(instance_, MAKEINTRESOURCEW(IDI_OBEX), LIM_SMALL, &icon);
     icon_ = {sizeof(icon_)};
     icon_.hWnd = window_;
     icon_.uID = 1;
     icon_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     icon_.uCallbackMessage = WM_APP_TRAY;
-    LoadIconMetric(instance_, MAKEINTRESOURCEW(IDI_OBEX), LIM_SMALL, &icon_.hIcon);
+    icon_.hIcon = icon;
     wcscpy_s(icon_.szTip, L"Obex Password Vault");
     vitool_tray::NotifyIcon(NIM_ADD, &icon_);
     icon_.uVersion = NOTIFYICON_VERSION_4;
