@@ -137,12 +137,26 @@ void RecoveryPanel::Finish() {
     if (onDone) onDone();
 }
 
+void RecoveryPanel::ReportLocked() {
+    if (!IsWindow(window_)) return;  // Obex is closing.
+    MessageBoxW(GetAncestor(window_, GA_ROOT), L"Obex locked, so the sheet wasn't made. Your previous recovery code still works.",
+                L"Obex Password Vault", MB_OK | MB_ICONWARNING);
+}
+
 void RecoveryPanel::Print() {
     PRINTDLGW dialog{sizeof(dialog)};
     dialog.hwndOwner = GetAncestor(window_, GA_ROOT);
     dialog.Flags = PD_RETURNDC | PD_NOPAGENUMS | PD_NOSELECTION | PD_HIDEPRINTTOFILE;
     if (!PrintDlgW(&dialog)) return;
     HDC dc = dialog.hDC;
+    if (code_.empty()) {
+        // Obex locked or closed under the dialog and forgot the code.
+        DeleteDC(dc);
+        if (dialog.hDevMode) GlobalFree(dialog.hDevMode);
+        if (dialog.hDevNames) GlobalFree(dialog.hDevNames);
+        ReportLocked();
+        return;
+    }
     DOCINFOW doc{sizeof(doc)};
     doc.lpszDocName = L"Obex emergency sheet";
     if (StartDocW(dc, &doc) > 0 && StartPage(dc) > 0) {
@@ -197,6 +211,10 @@ void RecoveryPanel::SaveSheet() {
     dialog.lpstrDefExt = L"txt";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetSaveFileNameW(&dialog)) return;
+    if (code_.empty()) {
+        ReportLocked();
+        return;
+    }
     std::string text = "\xEF\xBB\xBF" + ToUtf8(ToWindowsLineBreaks(EmergencySheet(code_)));
     const bool saved = WriteFileFlushed(file, text);
     Wipe(text);

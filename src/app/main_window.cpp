@@ -172,6 +172,7 @@ void MainWindow::Destroy() {
     ClearClipboard();
     vaultPanel_.Reset();
     vault_.Close();
+    ++locks_;
     Wipe(pendingCode_);
     recovery_.Clear();
     password_.Clear();
@@ -674,6 +675,7 @@ void MainWindow::Lock() {
     ClearClipboard();
     vaultPanel_.Reset();
     vault_.Close();
+    ++locks_;
     password_.SetMode(PasswordPanel::Mode::Unlock);
     password_.SetHello(HelloUsable());
     helloPrompted_ = false;
@@ -720,8 +722,18 @@ void MainWindow::RunAction(SettingsPanel::Action action) {
     }
 }
 
+void MainWindow::ReportLocked(const wchar_t* message) {
+    if (!window_) return;  // Obex is closing.
+    if (vault_.IsOpen()) {
+        MessageBoxW(window_, message, L"Obex Password Vault", MB_OK | MB_ICONWARNING);
+    } else {
+        password_.SetError(message);
+    }
+}
+
 void MainWindow::Import() {
     if (!vault_.IsOpen()) return;
+    const unsigned locks = locks_;
     wchar_t file[MAX_PATH] = L"";
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = window_;
@@ -730,6 +742,10 @@ void MainWindow::Import() {
     dialog.nMaxFile = MAX_PATH;
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&dialog)) return;
+    if (LockedSince(locks)) {
+        ReportLocked(L"Obex locked, so nothing was imported.");
+        return;
+    }
 
     std::ifstream in(file, std::ios::binary);
     std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -752,6 +768,7 @@ void MainWindow::Import() {
 
     std::set<std::tuple<std::wstring, std::wstring, std::wstring, std::wstring>> existing;
     for (const Entry& e : vault_.entries) existing.insert({e.name, e.url, e.username, e.password});
+    const size_t before = vault_.entries.size();
     int added = 0, skipped = 0;
     const int64_t now = UnixNow();
     for (Entry& e : imported) {
@@ -770,15 +787,22 @@ void MainWindow::Import() {
         Wipe(std::get<0>(t)); Wipe(std::get<1>(t)); Wipe(std::get<2>(t)); Wipe(std::get<3>(t));
     }
     existing.clear();
-    if (added > 0 && !SaveVault()) {
-        report(L"Couldn't save the vault file.", true);
+    // Saved even if all were there already: one of them may be an earlier
+    // change that couldn't be written, and the CSV can be deleted below.
+    if (!SaveVault()) {
+        // Take them out again, or a second try would count them as imported.
+        for (size_t i = before; i < vault_.entries.size(); ++i) vault_.entries[i].Wipe();
+        vault_.entries.erase(vault_.entries.begin() + before, vault_.entries.end());
+        report(L"Couldn't save the vault file. Nothing was imported.", true);
         return;
     }
     vaultPanel_.Reload();
     std::wstring message = L"Imported " + std::to_wstring(added) + (added == 1 ? L" password" : L" passwords");
     if (skipped) message += L" (" + std::to_wstring(skipped) + L" already in your vault)";
     message += L".";
+    // The passwords are saved, so locking from here on doesn't matter.
     report(message, false);
+    if (!window_) return;
     if (Confirm(window_, L"Delete the CSV file?",
                 L"It still has your passwords in plain text, readable by anyone who opens it. Obex has them safe now.",
                 L"Delete file", true)) {
@@ -787,13 +811,24 @@ void MainWindow::Import() {
 }
 
 void MainWindow::Export() {
+    const unsigned locks = locks_;
     if (!Confirm(window_, L"Export all passwords without encryption?",
                  L"Anyone who gets the CSV file can read every password in it. Delete it as soon as you're done with it.",
                  L"Export", true)) {
         return;
     }
+    constexpr wchar_t kLocked[] = L"Obex locked, so nothing was exported.";
+    if (LockedSince(locks)) {
+        ReportLocked(kLocked);
+        return;
+    }
     const auto file = SaveDialog(window_, L"Obex passwords.csv", L"CSV file (*.csv)\0*.csv\0", L"csv");
     if (!file) return;
+    // Also if it was unlocked again: exporting asks for the master password.
+    if (LockedSince(locks)) {
+        ReportLocked(kLocked);
+        return;
+    }
     std::wstring csv = ExportBrowserCsv(vault_.entries);
     std::string utf8 = ToUtf8(csv);
     Wipe(csv);
@@ -810,7 +845,9 @@ void MainWindow::Backup() {
     const std::wstring name = L"Obex vault " + DateStamp() + L".obex";
     const auto file = SaveDialog(window_, name.c_str(), L"Obex vault (*.obex)\0*.obex\0", L"obex");
     if (!file) return;
-    if (CopyFileW(VaultPath().c_str(), file->c_str(), FALSE)) {
+    const bool copied = CopyFileW(VaultPath().c_str(), file->c_str(), FALSE) != FALSE;
+    if (!window_) return;
+    if (copied) {
         settingsPanel_.SetStatus(L"Copy saved. It's encrypted: it opens with your master password or recovery code.");
     } else {
         settingsPanel_.SetStatus(L"Couldn't save the copy there. Try another folder.", true);

@@ -1,5 +1,7 @@
 #include "core/csv.h"
 
+#include "core/crypto.h"
+
 #include <cwctype>
 
 namespace obex {
@@ -70,7 +72,7 @@ std::vector<std::vector<std::wstring>> ParseCsv(std::wstring_view text) {
 }
 
 bool ImportBrowserCsv(std::wstring_view text, std::vector<Entry>& entries) {
-    const auto rows = ParseCsv(text);
+    auto rows = ParseCsv(text);
     if (rows.empty()) return false;
     int name = -1, url = -1, user = -1, pass = -1, note = -1;
     for (int i = 0; i < static_cast<int>(rows[0].size()); ++i) {
@@ -81,7 +83,16 @@ bool ImportBrowserCsv(std::wstring_view text, std::vector<Entry>& entries) {
         else if (column == L"password") pass = i;
         else if (column == L"note" || column == L"notes") note = i;
     }
-    if (pass < 0) return false;
+    // The rows hold copies of every password.
+    const auto wipe = [&rows] {
+        for (auto& row : rows) {
+            for (auto& field : row) Wipe(field);
+        }
+    };
+    if (pass < 0) {
+        wipe();
+        return false;
+    }
     const auto cell = [](const std::vector<std::wstring>& row, int index) {
         return index >= 0 && index < static_cast<int>(row.size()) ? row[index] : std::wstring();
     };
@@ -96,6 +107,7 @@ bool ImportBrowserCsv(std::wstring_view text, std::vector<Entry>& entries) {
         if (e.name.empty()) e.name = e.url;
         entries.push_back(std::move(e));
     }
+    wipe();
     return true;
 }
 

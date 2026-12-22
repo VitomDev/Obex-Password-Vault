@@ -27,6 +27,7 @@ private:
     void Finish();
     void Print();
     void SaveSheet();
+    void ReportLocked();
 
     std::wstring code_;
     int group_ = 0;  // Zero-based group the user has to type

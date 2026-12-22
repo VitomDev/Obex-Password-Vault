@@ -74,6 +74,10 @@ private:
     void SetHelloSetting(bool enabled);
     void RunAction(SettingsPanel::Action action);
     void VerifyMaster(Verify purpose, const wchar_t* heading, const wchar_t* message);
+    // A dialog or question keeps handling messages, so Obex can lock or exit
+    // under it. Take locks_ before it and, if this is true after it, stop.
+    bool LockedSince(unsigned locks) const { return locks_ != locks || !vault_.IsOpen(); }
+    void ReportLocked(const wchar_t* message);
     void Import();
     void Export();
     void Backup();
@@ -95,6 +99,7 @@ private:
     bool hiddenOnce_ = false;
 
     Vault vault_;
+    unsigned locks_ = 0;  // Times the vault was closed
     std::optional<HelloState> helloState_;
     bool helloSupported_ = false;
     bool helloChecked_ = false;
