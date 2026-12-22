@@ -31,6 +31,7 @@ constexpr UINT_PTR kAutoLockTimer = 2;
 constexpr UINT_PTR kHelloFocusTimer = 3;
 constexpr int kHeaderHeight = 64;
 constexpr int kClipboardSeconds = 30;
+constexpr int kBackups = 5;
 
 enum HeaderId { kTabVault = 100, kTabGenerator, kTabHash, kLockButton, kSettingsButton };
 
@@ -438,15 +439,14 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
                 password_.SetError(L"Your current master password isn't right.");
                 break;
             }
-            vault_.SetMaster(password);
+            if (!vault_.ChangeMaster(password, BackupDirectory(), kBackups)) {
+                password_.SetError(L"Couldn't save the vault file. Nothing has changed.");
+                break;
+            }
             password_.Clear();
             ShowScreen(Screen::Settings);
-            if (SaveVault()) {
-                MasterEntered();
-                settingsPanel_.SetStatus(L"Master password changed.");
-            } else {
-                settingsPanel_.SetStatus(L"Couldn't save the vault file.", true);
-            }
+            MasterEntered();
+            settingsPanel_.SetStatus(L"Master password changed.");
             break;
         case Mode::Verify: {
             if (!vault_.CheckMaster(password)) {
@@ -487,16 +487,18 @@ void MainWindow::MasterEntered() {
 void MainWindow::AfterUnlock() {
     lastActivity_ = GetTickCount64();
     uint64_t added = 0;
+    bool saved = true;
     if (pendingEntry_) {
         added = pendingEntry_->id;
         vault_.entries.push_back(std::move(*pendingEntry_));
         pendingEntry_.reset();
-        SaveVault();
+        saved = SaveVault();
     }
     vaultPanel_.SetEntries(&vault_.entries);
     password_.SetMode(PasswordPanel::Mode::Unlock);
     ShowScreen(Screen::Vault);
     if (added) vaultPanel_.SelectEntry(added);
+    if (!saved) vaultPanel_.SetError(L"Couldn't save the vault file. This password is kept until Obex locks or closes.");
 }
 
 void MainWindow::ShowQuick() {
@@ -554,15 +556,20 @@ void MainWindow::SaveQuickEntry(Entry entry) {
 
 void MainWindow::RecoveryDone() {
     const Pending pending = pending_;
+    // A created or recovered vault stays pending until it's saved: nothing else
+    // can save it, so its new secrets never reach the file by accident.
+    const bool saved = pending == Pending::NewCode ? vault_.ChangeRecoveryCode(pendingCode_, BackupDirectory(), kBackups) : SaveVault();
+    if (!saved) {
+        recovery_.SetError(L"Couldn't save the vault, so this code doesn't work yet. Try again.");
+        return;
+    }
     pending_ = Pending::None;
-    if (pending == Pending::NewCode) vault_.SetRecoveryCode(pendingCode_);
     Wipe(pendingCode_);
     pendingCode_.clear();
     recovery_.Clear();
-    const bool saved = SaveVault();
     if (pending == Pending::NewCode) {
         ShowScreen(Screen::Settings);
-        settingsPanel_.SetStatus(saved ? L"New recovery code saved. The old one no longer works." : L"Couldn't save the vault file.", !saved);
+        settingsPanel_.SetStatus(L"New recovery code saved. The old one no longer works.");
         return;
     }
     // A new or recovered vault: the master password was just typed.
@@ -679,7 +686,7 @@ void MainWindow::Lock() {
 
 // --- Vault actions -------------------------------------------------------------
 
-bool MainWindow::SaveVault() { return vault_.Save(BackupDirectory(), 5); }
+bool MainWindow::SaveVault() { return vault_.Save(BackupDirectory(), kBackups); }
 
 void MainWindow::VerifyMaster(Verify purpose, const wchar_t* heading, const wchar_t* message) {
     verify_ = purpose;

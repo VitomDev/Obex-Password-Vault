@@ -13,6 +13,8 @@ public:
     std::function<void()> onDone;
 
     void ShowCode(const std::wstring& code);
+    // Keeps the code on screen, e.g. when the vault couldn't be saved.
+    void SetError(std::wstring error);
     void Clear();
     void FocusFirst() { SetFocus(Item(100)); }
     void OnDefault() override { Finish(); }

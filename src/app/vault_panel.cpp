@@ -158,6 +158,12 @@ void VaultPanel::SelectEntry(uint64_t id) {
     Filter();
 }
 
+void VaultPanel::SetError(std::wstring error) {
+    error_ = std::move(error);
+    Layout();
+    Repaint();
+}
+
 void VaultPanel::Filter() {
     HWND list = Item(kList);
     visible_.clear();
@@ -263,7 +269,7 @@ void VaultPanel::SaveEdit() {
         *Current() = std::move(entry);
     }
     if (onChanged && !onChanged()) {
-        error_ = L"Couldn't save the vault file. Your change is kept until Obex closes.";
+        error_ = L"Couldn't save the vault file. Your change is kept until Obex locks or closes.";
     } else {
         error_.clear();
     }

@@ -59,6 +59,12 @@ void RecoveryPanel::ShowCode(const std::wstring& code) {
     Repaint();
 }
 
+void RecoveryPanel::SetError(std::wstring error) {
+    error_ = std::move(error);
+    Layout();
+    Repaint();
+}
+
 void RecoveryPanel::Clear() {
     Wipe(code_);
     code_.clear();

@@ -272,6 +272,22 @@ void Vault::SetMaster(std::wstring_view master) { master_ = MakeWrap(master); }
 
 void Vault::SetRecoveryCode(std::wstring_view code) { recovery_ = MakeWrap(NormalizeRecoveryCode(code)); }
 
+bool Vault::ChangeMaster(std::wstring_view master, const fs::path& backupDir, int backups) {
+    const Wrap previous = master_;
+    SetMaster(master);
+    if (Save(backupDir, backups)) return true;
+    master_ = previous;
+    return false;
+}
+
+bool Vault::ChangeRecoveryCode(std::wstring_view code, const fs::path& backupDir, int backups) {
+    const Wrap previous = recovery_;
+    SetRecoveryCode(code);
+    if (Save(backupDir, backups)) return true;
+    recovery_ = previous;
+    return false;
+}
+
 Bytes Vault::Header() const {
     Writer w;
     w.Raw(kMagic, 4);

@@ -66,6 +66,10 @@ public:
     bool CheckMaster(std::wstring_view master) const;
     void SetMaster(std::wstring_view master);
     void SetRecoveryCode(std::wstring_view code);
+    // The same, saving right away. If the file can't be written they return
+    // false and the previous secret stays, so no later save applies the new one.
+    bool ChangeMaster(std::wstring_view master, const std::filesystem::path& backupDir = {}, int backups = 5);
+    bool ChangeRecoveryCode(std::wstring_view code, const std::filesystem::path& backupDir = {}, int backups = 5);
 
     // Writes atomically; keeps one backup per day of the previous file, up to
     // `backups` days, in `backupDir`.

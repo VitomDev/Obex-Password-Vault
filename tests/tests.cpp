@@ -264,6 +264,34 @@ TEST(FailedSaveKeepsTheOldFile) {
     CHECK(vault.entries.size() == 2);
 }
 
+TEST(FailedSecretChangeKeepsTheOldSecret) {
+    const fs::path path = ScratchDir() / L"vault.obex";
+    const fs::path blocker = path.wstring() + L".tmp";
+    Vault vault;
+    vault.Create(path, L"first password", L"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF");
+    CHECK(vault.Save());
+    fs::create_directories(blocker);  // Makes every save fail.
+    CHECK(!vault.ChangeMaster(L"second password"));
+    CHECK(vault.CheckMaster(L"first password") && !vault.CheckMaster(L"second password"));
+    CHECK(!vault.ChangeRecoveryCode(L"GGGG-HHHH-JJJJ-KKKK-MMMM-NNNN"));
+
+    // A later save must not bring the failed changes in.
+    fs::remove(blocker);
+    vault.entries.push_back({L"Later", L"", L"", L"x", L"", 0, 0});
+    CHECK(vault.Save());
+    CHECK(vault.Open(path, L"second password") == Vault::Result::WrongSecret);
+    CHECK(vault.OpenWithRecoveryCode(path, L"GGGG-HHHH-JJJJ-KKKK-MMMM-NNNN") == Vault::Result::WrongSecret);
+    CHECK(vault.OpenWithRecoveryCode(path, L"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF") == Vault::Result::Ok);
+    CHECK(vault.Open(path, L"first password") == Vault::Result::Ok);
+    CHECK(vault.entries.size() == 1);
+
+    // Trying again works.
+    CHECK(vault.ChangeMaster(L"second password"));
+    CHECK(vault.ChangeRecoveryCode(L"GGGG-HHHH-JJJJ-KKKK-MMMM-NNNN"));
+    CHECK(vault.Open(path, L"second password") == Vault::Result::Ok);
+    CHECK(vault.OpenWithRecoveryCode(path, L"GGGG-HHHH-JJJJ-KKKK-MMMM-NNNN") == Vault::Result::Ok);
+}
+
 TEST(FlushedFileWrites) {
     const fs::path dir = ScratchDir();
     const fs::path path = dir / L"file.bin";

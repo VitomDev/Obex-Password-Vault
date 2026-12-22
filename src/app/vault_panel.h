@@ -25,6 +25,8 @@ public:
     void Reload();
     // Selects this entry, e.g. one just added.
     void SelectEntry(uint64_t id);
+    // Shown under the selected entry until another one is selected.
+    void SetError(std::wstring error);
     bool IsEditing() const { return editing_; }
 
     void OnDefault() override;
