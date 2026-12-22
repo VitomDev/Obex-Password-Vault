@@ -159,7 +159,14 @@ void RecoveryPanel::Print() {
     }
     DOCINFOW doc{sizeof(doc)};
     doc.lpszDocName = L"Obex emergency sheet";
-    if (StartDocW(dc, &doc) > 0 && StartPage(dc) > 0) {
+    const bool started = StartDocW(dc, &doc) > 0;
+    const bool page = started && StartPage(dc) > 0;
+    // Starting can show a dialog of the printer (a file name, for a PDF), and
+    // Obex can lock under it too.
+    const bool locked = started && code_.empty();
+    if (locked) {
+        AbortDoc(dc);
+    } else if (page) {
         const int dpi = GetDeviceCaps(dc, LOGPIXELSY);
         const int margin = dpi * 3 / 4;
         const int width = GetDeviceCaps(dc, HORZRES) - 2 * margin;
@@ -197,6 +204,7 @@ void RecoveryPanel::Print() {
     DeleteDC(dc);
     if (dialog.hDevMode) GlobalFree(dialog.hDevMode);
     if (dialog.hDevNames) GlobalFree(dialog.hDevNames);
+    if (locked) ReportLocked();
 }
 
 void RecoveryPanel::SaveSheet() {
