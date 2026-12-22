@@ -847,8 +847,8 @@ void MainWindow::Import() {
     std::wstring text = FromUtf8(bytes);
     Wipe(bytes);
     std::vector<Entry> imported;
-    int dropped = 0;
-    const bool ok = complete && ImportBrowserCsv(text, imported, &dropped);
+    CsvLeftovers left;
+    const bool ok = complete && ImportBrowserCsv(text, imported, &left);
     Wipe(text);
     const auto report = [this](const std::wstring& message, bool error) {
         if (screen_ == Screen::Settings) {
@@ -881,12 +881,20 @@ void MainWindow::Import() {
     std::wstring message = L"Imported " + std::to_wstring(added) + (added == 1 ? L" password" : L" passwords");
     if (duplicates) message += L" (" + std::to_wstring(duplicates) + L" already in your vault)";
     message += L".";
-    if (dropped) {
+    if (left.Any()) {
         // Something in the file isn't in the vault: don't offer to delete it.
-        message += L"\n\n" + std::to_wstring(dropped) +
-                   (dropped == 1 ? L" row was skipped: it has no username, password or note."
-                                 : L" rows were skipped: they have no username, password or note.") +
-                   L" Check the CSV file and delete it yourself when you're done: it has your passwords in plain text.";
+        if (!left.columns.empty()) {
+            std::wstring columns;
+            for (const std::wstring& column : left.columns) columns += (columns.empty() ? L"“" : L", “") + column + L"”";
+            message += L"\n\nObex doesn't import these columns, and they have data: " + columns + L".";
+        }
+        if (left.rows) {
+            message += L"\n\n" + std::to_wstring(left.rows) +
+                       (left.rows == 1 ? L" row was skipped: it has no username, password or note."
+                                       : L" rows were skipped: they have no username, password or note.");
+        }
+        message += L"\n\nThis file may be the only place with that data, so keep it until you've copied what you need. "
+                   L"It has your passwords in plain text: delete it yourself afterwards.";
         MessageBoxW(window_, message.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
         return;
     }

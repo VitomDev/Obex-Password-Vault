@@ -437,9 +437,9 @@ TEST(ImportKeepsEveryNote) {
                              L"Bare,https://b.com,,,\n"  // Nothing to keep, but not blank.
                              L",,,,\n";
     std::vector<Entry> imported;
-    int dropped = -1;
-    CHECK(ImportBrowserCsv(csv, imported, &dropped));
-    CHECK(imported.size() == 4 && dropped == 1);
+    CsvLeftovers left;
+    CHECK(ImportBrowserCsv(csv, imported, &left));
+    CHECK(imported.size() == 4 && left.rows == 1 && left.columns.empty());
     CHECK(imported[3].name == L"Card" && imported[3].notes == L"only a note");
 
     std::vector<Entry> vault{{L"A", L"u", L"x", L"p", L"", 1, 1}, {L"Two", L"", L"", L"p", L"line 1\nline 2", 1, 1}};
@@ -453,10 +453,51 @@ TEST(ImportKeepsEveryNote) {
 
     // What Obex exports comes back as duplicates only.
     std::vector<Entry> again;
-    CHECK(ImportBrowserCsv(ExportBrowserCsv(vault), again, &dropped));
-    CHECK(dropped == 0 && again.size() == 4);
+    CHECK(ImportBrowserCsv(ExportBrowserCsv(vault), again, &left));
+    CHECK(!left.Any() && again.size() == 4);
     const MergeResult second = MergeEntries(vault, again, 88);
     CHECK(second.added == 0 && second.duplicates == 4 && vault.size() == 4);
+}
+
+TEST(ImportNamesColumnsLeftOut) {
+    using Columns = std::vector<std::wstring>;
+    const auto columns = [](const wchar_t* csv) {
+        std::vector<Entry> entries;
+        CsvLeftovers left;
+        CHECK(ImportBrowserCsv(csv, entries, &left));
+        CHECK(!entries.empty() && entries[0].password == L"p" && left.rows == 0);
+        return left.columns;
+    };
+    // Browsers: nothing is lost, so the file can be deleted.
+    CHECK(columns(L"name,url,username,password,note\nA,https://a.com,u,p,n\n").empty());
+    CHECK(columns(L"\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\n"
+                  L"https://a.com,u,p,,https://a.com,{1},1,2,3\n").empty());
+    // Safari, 1Password, KeePassXC, LastPass, KeePass 1.
+    CHECK(columns(L"Title,URL,Username,Password,Notes,OTPAuth\nA,a.com,u,p,n,otpauth://totp/x\n") == Columns{L"OTPAuth"});
+    CHECK(columns(L"Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nA,a.com,u,p,otpauth://x,false,false,,n\n") ==
+          (Columns{L"OTPAuth", L"Favorite", L"Archived"}));
+    CHECK(columns(L"\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\",\"Icon\",\"Last Modified\",\"Created\"\n"
+                  L"Root,A,u,p,a.com,n,otpauth://x,0,2026,2025\n") == (Columns{L"Group", L"TOTP", L"Icon", L"Last Modified", L"Created"}));
+    CHECK(columns(L"url,username,password,totp,extra,name,grouping,fav\na.com,u,p,SECRET,my note,A,,0\n") ==
+          (Columns{L"totp", L"extra", L"fav"}));
+    CHECK(columns(L"\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\nA,u,p,a.com,c\n") ==
+          (Columns{L"Account", L"Login Name", L"Web Site", L"Comments"}));
+    // Unused columns don't matter; one value in any row does.
+    CHECK(columns(L"name,username,password,totp\nA,u,p,\nB,u,p,\n").empty());
+    CHECK(columns(L"name,username,password,totp\nA,u,p,\nB,u,p,SECRET\n") == Columns{L"totp"});
+    // A second column for the same thing, one without a name, and extra cells.
+    CHECK(columns(L"name,url,website,username,password,\nA,a.com,b.com,u,p,x\n") == (Columns{L"website", L"(no name)"}));
+    CHECK(columns(L"name,username,password\nA,u,p,extra\n") == Columns{L"(no name)"});
+
+    // Also when the row itself is a duplicate or is left out.
+    std::vector<Entry> entries;
+    CsvLeftovers left;
+    CHECK(ImportBrowserCsv(L"name,username,password,totp\nOnly 2FA,,,SECRET\n", entries, &left));
+    CHECK(entries.empty() && left.rows == 1 && left.columns == Columns{L"totp"});
+    // Bitwarden calls its columns login_password and so on: not imported at all.
+    CHECK(!ImportBrowserCsv(L"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
+                            L",,login,A,,,0,a.com,u,p,SECRET\n", entries, &left));
+    CHECK(entries.empty());
 }
 
 TEST(GeneratorRules) {

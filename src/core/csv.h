@@ -11,11 +11,19 @@ namespace obex {
 // RFC 4180: quoted fields may hold commas, quotes ("") and line breaks.
 std::vector<std::vector<std::wstring>> ParseCsv(std::wstring_view text);
 
+// What a CSV has that ImportBrowserCsv doesn't import.
+struct CsvLeftovers {
+    int rows = 0;  // Left out: no username, password or note. Blank rows don't count.
+    // Columns with data that Obex doesn't import, such as 2FA secrets. Only a
+    // short list of browser metadata is left out of here.
+    std::vector<std::wstring> columns;
+    bool Any() const { return rows > 0 || !columns.empty(); }
+};
+
 // The password export of Chrome and Edge: name,url,username,password,note.
-// Columns are found by header, so the order and extra columns do not matter.
-// Returns false if the header has no password column. `dropped` counts the rows
-// left out for having no username, password or note; blank rows don't count.
-bool ImportBrowserCsv(std::wstring_view text, std::vector<Entry>& entries, int* dropped = nullptr);
+// Columns are found by header, in any order; extra ones go to `leftovers`.
+// Returns false if the header has no password column.
+bool ImportBrowserCsv(std::wstring_view text, std::vector<Entry>& entries, CsvLeftovers* leftovers = nullptr);
 
 struct MergeResult {
     int added = 0;
