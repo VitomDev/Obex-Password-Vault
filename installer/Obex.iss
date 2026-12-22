@@ -1,7 +1,8 @@
 ; Obex Password Vault installer (Inno Setup 6).
 ;
 ; Per-user install without administrator rights. "Start with Windows" is
-; enabled on a fresh install only; upgrades keep whatever the user chose.
+; enabled on a fresh install only; upgrades keep whatever the user chose. A
+; silent upgrade starts Obex again, in the background, only if it was running.
 ; Uninstalling removes the startup entry, the settings and the Windows Hello
 ; data, but never the vault or its backups.
 ;
@@ -60,7 +61,10 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Obex.exe"
 
 [Run]
 Filename: "{app}\Obex.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Obex.exe"; Flags: nowait; Check: WizardSilent
+; Silent installs (Vitool Box): a fresh one opens Obex to create the vault, and
+; an upgrade brings back, quietly, an Obex that was running. With --background
+; the window only opens if there's no vault yet.
+Filename: "{app}\Obex.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent and (WasRunning or FreshInstall)
 
 [UninstallDelete]
 ; The vault (vault.obex) and the Backups folder stay on purpose.
@@ -69,6 +73,7 @@ Type: files; Name: "{localappdata}\{#AppName}\hello.dat"
 [Code]
 var
   IsUpgrade: Boolean;
+  ObexWasRunning: Boolean;
 
 // Obex closes cleanly (tray icon, shortcut, clipboard) when its window gets WM_CLOSE.
 procedure CloseRunningObex;
@@ -78,6 +83,7 @@ var
 begin
   Window := FindWindowByClassName('ObexPasswordVaultTray');
   if Window = 0 then Exit;
+  ObexWasRunning := True;
   PostMessage(Window, 16 { WM_CLOSE }, 0, 0);
   Attempts := 0;
   while (FindWindowByClassName('ObexPasswordVaultTray') <> 0) and (Attempts < 50) do
@@ -89,9 +95,20 @@ begin
   Sleep(300);
 end;
 
+function WasRunning: Boolean;
+begin
+  Result := ObexWasRunning;
+end;
+
+function FreshInstall: Boolean;
+begin
+  Result := not IsUpgrade;
+end;
+
 function InitializeSetup: Boolean;
 begin
-  IsUpgrade := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1');
+  // AppId starts with an escaped brace ("{{"); ExpandConstant turns it into one.
+  IsUpgrade := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + ExpandConstant('{#SetupSetting("AppId")}') + '_is1');
   Result := True;
 end;
 
