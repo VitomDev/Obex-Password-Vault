@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -7,6 +8,10 @@ namespace obex {
 
 std::string ToUtf8(std::wstring_view text);
 std::wstring FromUtf8(std::string_view text);
+// The text of a file, or nothing if a single character of it can't be read for
+// sure: UTF-8, or UTF-16 with a byte order mark. No replacement characters and
+// no NULs. The mark itself is left out.
+std::optional<std::wstring> DecodeStrict(std::string_view bytes);
 
 // "\n", "\r" or "\r\n" to "\r\n", the line break edit controls and the
 // clipboard expect.

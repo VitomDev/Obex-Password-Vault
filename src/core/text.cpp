@@ -43,6 +43,36 @@ std::wstring FromUtf8(std::string_view text) {
     return result;
 }
 
+std::optional<std::wstring> DecodeStrict(std::string_view bytes) {
+    if (bytes.size() > 1 << 30) return std::nullopt;
+    std::wstring text;
+    const bool little = bytes.starts_with("\xFF\xFE");
+    if (little || bytes.starts_with("\xFE\xFF")) {
+        bytes.remove_prefix(2);
+        if (bytes.size() % 2) return std::nullopt;
+        text.resize(bytes.size() / 2);
+        for (size_t i = 0; i < text.size(); ++i) {
+            const auto first = static_cast<unsigned char>(bytes[2 * i]);
+            const auto second = static_cast<unsigned char>(bytes[2 * i + 1]);
+            text[i] = static_cast<wchar_t>(little ? first | second << 8 : first << 8 | second);
+        }
+        for (size_t i = 0; i < text.size(); ++i) {
+            if (IS_LOW_SURROGATE(text[i])) return std::nullopt;
+            if (IS_HIGH_SURROGATE(text[i]) && (++i == text.size() || !IS_LOW_SURROGATE(text[i]))) return std::nullopt;
+        }
+    } else {
+        if (bytes.starts_with("\xEF\xBB\xBF")) bytes.remove_prefix(3);
+        if (bytes.empty()) return text;
+        const int length = static_cast<int>(bytes.size());
+        const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, nullptr, 0);
+        if (size <= 0) return std::nullopt;
+        text.resize(size);
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), length, text.data(), size) != size) return std::nullopt;
+    }
+    if (text.find(L'\0') != std::wstring::npos) return std::nullopt;
+    return text;
+}
+
 std::wstring ToWindowsLineBreaks(std::wstring_view text) { return ReplaceLineBreaks(text, L"\r\n"); }
 
 std::wstring ToUnixLineBreaks(std::wstring_view text) { return ReplaceLineBreaks(text, L"\n"); }

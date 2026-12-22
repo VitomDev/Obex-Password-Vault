@@ -399,6 +399,23 @@ TEST(EntryIdentity) {
     CHECK(SerializeEntries(parsed) == SerializeEntries(entries));
 }
 
+TEST(StrictDecoding) {
+    using namespace std::string_view_literals;
+    CHECK(DecodeStrict("") == L"");
+    CHECK(DecodeStrict("a\xC3\xB1") == L"a\u00f1");
+    CHECK(DecodeStrict("\xEF\xBB\xBF" "a") == L"a");
+    CHECK(DecodeStrict("\xF0\x9F\x94\x91") == L"\U0001F511");
+    CHECK(DecodeStrict("\xEF\xBF\xBD") == L"\ufffd");  // Really in the file, not a replacement.
+    CHECK(DecodeStrict("\xFF\xFE" "a\0\xF1\0"sv) == L"a\u00f1");
+    CHECK(DecodeStrict("\xFE\xFF" "\0a\0\xF1"sv) == L"a\u00f1");
+    CHECK(DecodeStrict("\xFF\xFE\x3D\xD8\x11\xDD"sv) == L"\U0001F511");
+    for (const std::string_view bad : {"contrase\xF1" "a"sv, "\x80"sv, "\xC3"sv, "\xC0\xAF"sv, "\xED\xA0\x80"sv, "a\0b"sv, "a\0b\0"sv,
+                                       "\xFF\xFE" "a"sv, "\xFF\xFE\x3D\xD8"sv, "\xFF\xFE\x3D\xD8" "a\0"sv, "\xFF\xFE\x11\xDD"sv,
+                                       "\xFF\xFE\0\0"sv, "\xFF\xFE\0\0a\0\0\0"sv}) {
+        CHECK(!DecodeStrict(bad));
+    }
+}
+
 TEST(CsvParsing) {
     const auto rows = ParseCsv(L"﻿a,\"b,c\",\"d \"\"q\"\"\"\r\n\"multi\nline\",,x\n\n");
     CHECK(rows.size() == 2);
