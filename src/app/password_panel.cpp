@@ -22,7 +22,6 @@ void PasswordPanel::CreateControls() {
     AddButton(kHello, ButtonStyle::Standard, icons::kFingerprint, L"Use Windows Hello");
     AddButton(kForgot, ButtonStyle::Subtle, nullptr, L"Forgot your master password?");
     AddButton(kCancel, ButtonStyle::Standard, nullptr, L"Cancel");
-    SendMessageW(Item(kCode), EM_SETLIMITTEXT, 40, 0);
 }
 
 void PasswordPanel::SetMode(Mode mode, std::wstring heading, std::wstring message) {
@@ -32,6 +31,8 @@ void PasswordPanel::SetMode(Mode mode, std::wstring heading, std::wstring messag
     error_.clear();
     busy_ = false;
     Clear();
+    // Change asks for the current password in this field, of any length (0 is no limit).
+    SendMessageW(Item(kCode), EM_SETLIMITTEXT, mode == Mode::Recover ? 40 : 0, 0);
     static constexpr const wchar_t* kSubmitLabels[] = {L"Create vault", L"Unlock", L"Recover vault", L"Change password", L"Continue"};
     SetButton(kSubmit, nullptr, kSubmitLabels[static_cast<int>(mode)]);
     SetButton(kCancel, nullptr, mode == Mode::Recover ? L"Back" : L"Cancel");
