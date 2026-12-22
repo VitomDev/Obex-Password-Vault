@@ -4,6 +4,7 @@
 #include "core/vault.h"
 
 #include <functional>
+#include <set>
 #include <vector>
 
 namespace obex {
@@ -28,7 +29,12 @@ public:
     // Shown under the selected entry until another one is selected.
     void SetError(std::wstring error);
     // After any save that worked: whatever failed before is in the file now.
-    void ClearError() { error_.clear(); }
+    void Saved() {
+        error_.clear();
+        unsaved_.clear();
+    }
+    // Entries edited here whose save failed: the change is only in memory.
+    const std::set<uint64_t>& unsaved() const { return unsaved_; }
     bool IsEditing() const { return editing_; }
 
     void OnDefault() override;
@@ -60,6 +66,7 @@ private:
     bool editing_ = false;
     bool isNew_ = false;
     bool reveal_ = false;
+    std::set<uint64_t> unsaved_;
     std::wstring error_;
     int divider_ = 0;
 };

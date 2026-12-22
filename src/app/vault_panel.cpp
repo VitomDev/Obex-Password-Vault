@@ -124,6 +124,7 @@ void VaultPanel::CreateControls() {
 
 void VaultPanel::SetEntries(std::vector<Entry>* entries) {
     entries_ = entries;
+    unsaved_.clear();
     selected_ = 0;
     error_.clear();
     SetEditing(false);
@@ -133,6 +134,7 @@ void VaultPanel::SetEntries(std::vector<Entry>* entries) {
 
 void VaultPanel::Reset() {
     entries_ = nullptr;
+    unsaved_.clear();
     selected_ = 0;
     error_.clear();
     editing_ = false;
@@ -272,6 +274,7 @@ void VaultPanel::SaveEdit() {
         *Current() = std::move(entry);
     }
     if (onChanged && !onChanged()) {
+        unsaved_.insert(selected_);
         error_ = L"Couldn't save the vault file. Your change is kept until Obex locks or closes.";
     } else {
         error_.clear();

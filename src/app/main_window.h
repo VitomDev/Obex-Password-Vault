@@ -44,7 +44,7 @@ public:
     void ShowQuick();
     void Lock();
     bool IsUnlocked() const { return vault_.IsOpen(); }
-    // True while quick passwords aren't in the vault file; tries to save them first.
+    // True while quick passwords or edits aren't in the vault file; tries to save them first.
     bool HasUnsaved();
     // Asks before an exit that would lose something. True to go on.
     bool ConfirmExit();
@@ -105,7 +105,9 @@ private:
     Pending pending_ = Pending::None;
     Verify verify_ = Verify::None;
     std::wstring pendingCode_;
-    bool codeCanceled_ = false;  // Locking discarded a new recovery code
+    // What locking discarded, told at the next unlock.
+    bool codeCanceled_ = false;
+    size_t editsLost_ = 0;
     bool shownOnce_ = false;
     bool hiddenOnce_ = false;
 

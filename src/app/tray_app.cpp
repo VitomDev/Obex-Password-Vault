@@ -175,7 +175,7 @@ LRESULT TrayApp::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_QUERYENDSESSION:
             // Windows shows this and lets the user go back or shut down anyway.
             if (!main_.HasUnsaved()) return TRUE;
-            ShutdownBlockReasonCreate(window_, L"Some passwords aren't in your vault yet. Unlock Obex to save them.");
+            ShutdownBlockReasonCreate(window_, L"Some changes aren't in your vault file yet. Open Obex to save them.");
             return FALSE;
         case WM_ENDSESSION:
             ShutdownBlockReasonDestroy(window_);

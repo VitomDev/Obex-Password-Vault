@@ -498,16 +498,23 @@ void MainWindow::AfterUnlock() {
     ShowScreen(Screen::Vault);
     if (added) vaultPanel_.SelectEntry(added);
     if (!saved) vaultPanel_.SetError(L"Couldn't save the vault file. Obex will try again with the next change.");
+    std::wstring notice;
+    if (editsLost_) {
+        notice = (editsLost_ == 1 ? std::wstring(L"The changes to a password were")
+                                  : L"The changes to " + std::to_wstring(editsLost_) + L" passwords were") +
+                 L" lost: the vault file couldn't be written before Obex locked. Check the last ones you edited.";
+        editsLost_ = 0;
+    }
     if (codeCanceled_) {
         codeCanceled_ = false;
-        // Last: Obex can lock or exit while this is open.
-        MessageBoxW(window_,
-                    L"The new recovery code wasn't activated: Obex locked before you confirmed it.\n\n"
-                    L"If you printed, saved or wrote down that code, throw it away: it doesn't open your vault. "
-                    L"Your previous recovery code still works.\n\n"
-                    L"To get a new one, go to Settings > New recovery code.",
-                    L"Obex Password Vault", MB_OK | MB_ICONWARNING);
+        if (!notice.empty()) notice += L"\n\n";
+        notice += L"The new recovery code wasn't activated: Obex locked before you confirmed it.\n\n"
+                  L"If you printed, saved or wrote down that code, throw it away: it doesn't open your vault. "
+                  L"Your previous recovery code still works.\n\n"
+                  L"To get a new one, go to Settings > New recovery code.";
     }
+    // Last: Obex can lock or exit while this is open.
+    if (!notice.empty()) MessageBoxW(window_, notice.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
 }
 
 void MainWindow::ShowQuick() {
@@ -588,7 +595,7 @@ bool MainWindow::SaveWaiting() {
 }
 
 bool MainWindow::HasUnsaved() {
-    if (waiting_.empty()) return false;
+    if (waiting_.empty() && vaultPanel_.unsaved().empty()) return false;
     if (!CanSave() || !SaveWaiting()) return true;
     vaultPanel_.Reload();
     return false;
@@ -609,11 +616,21 @@ bool MainWindow::ConfirmExit() {
         return false;
     }
     std::wstring names;
-    for (const Waiting& waiting : waiting_) names += (names.empty() ? L"“" : L", “") + waiting.entry.name + L"”";
-    const std::wstring title = waiting_.size() == 1 ? std::wstring(L"Exit and lose a password?")
-                                                    : L"Exit and lose " + std::to_wstring(waiting_.size()) + L" passwords?";
+    size_t count = 0;
+    const auto add = [&](const std::wstring& name) {
+        names += (names.empty() ? L"“" : L", “") + name + L"”";
+        ++count;
+    };
+    for (const Waiting& waiting : waiting_) add(waiting.entry.name);
+    for (const uint64_t id : vaultPanel_.unsaved()) {
+        const bool listed = std::any_of(waiting_.begin(), waiting_.end(), [id](const Waiting& waiting) { return waiting.entry.id == id; });
+        const Entry* e = FindEntry(vault_.entries, id);
+        if (e && !listed) add(e->name);
+    }
+    const std::wstring title = count == 1 ? std::wstring(L"Exit and lose a password or its changes?")
+                                          : L"Exit and lose " + std::to_wstring(count) + L" passwords or their changes?";
     const std::wstring text =
-        L"Not in your vault yet: " + names + L".\n\n" +
+        L"Not in your vault file yet: " + names + L".\n\n" +
         (CanSave()         ? L"Obex couldn't write the vault file. Check that the disk isn't full and try again."
          : vault_.IsOpen() ? L"To save what's missing, finish the recovery code screen first."
                            : L"To save what's missing, unlock Obex first.");
@@ -734,6 +751,8 @@ void MainWindow::Lock() {
     if (!vault_.IsOpen()) return;
     // A vault being created or recovered isn't saved yet; it can't lock.
     if (pending_ == Pending::Create || pending_ == Pending::Recover) return;
+    // One last try to save; it locks anyway.
+    if (HasUnsaved()) editsLost_ = vaultPanel_.unsaved().size();
     if (pending_ == Pending::NewCode) {
         pending_ = Pending::None;
         Wipe(pendingCode_);
@@ -767,7 +786,7 @@ bool MainWindow::SaveVault() {
 }
 
 void MainWindow::VaultSaved() {
-    vaultPanel_.ClearError();
+    vaultPanel_.Saved();
     for (auto waiting = waiting_.begin(); waiting != waiting_.end();) {
         if (!waiting->added) {
             ++waiting;
