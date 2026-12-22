@@ -19,6 +19,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -417,10 +418,32 @@ TEST(StrictDecoding) {
 }
 
 TEST(CsvParsing) {
-    const auto rows = ParseCsv(L"﻿a,\"b,c\",\"d \"\"q\"\"\"\r\n\"multi\nline\",,x\n\n");
-    CHECK(rows.size() == 2);
-    CHECK(rows[0].size() == 3 && rows[0][1] == L"b,c" && rows[0][2] == L"d \"q\"");
-    CHECK(rows[1][0] == L"multi\nline" && rows[1][1].empty() && rows[1][2] == L"x");
+    using Row = std::vector<std::wstring>;
+    const CsvFile file = ParseCsv(L"﻿a,\"b,c\",\"d \"\"q\"\"\"\r\n\"multi\nline\",,x\n\nlast,\"\"");
+    CHECK(!file.malformedLine && file.oddLine == 3);
+    CHECK((file.rows == std::vector<Row>{{L"a", L"b,c", L"d \"q\""}, {L"multi\nline", L"", L"x"}, {L"last", L""}}));
+    CHECK((file.lines == std::vector<int>{1, 2, 5}));
+
+    CHECK(!ParseCsv(L"a,b\r\n\"c\nd\",e\r\n").oddLine);
+    CHECK(ParseCsv(L"a,b\nc,d\n\n").oddLine == 3);     // A blank line at the end.
+    CHECK(ParseCsv(L"a,b\nc,d\r\ne,f\n").oddLine == 2);  // Is the "\r" part of "d"?
+
+    // A quote opens a field only at its start; elsewhere it's text.
+    const CsvFile stray = ParseCsv(L"h\nab\"cd,x\nq\"r,\" y\"\n \"z\"");
+    CHECK((stray.rows == std::vector<Row>{{L"h"}, {L"ab\"cd", L"x"}, {L"q\"r", L" y"}, {L" \"z\""}}));
+    CHECK(stray.oddLine == 2 && !stray.malformedLine);
+
+    const auto malformed = [](const wchar_t* text) {
+        const CsvFile bad = ParseCsv(text);
+        CHECK(bad.malformedLine == 0 || (bad.rows.empty() && bad.lines.empty()));
+        return bad.malformedLine;
+    };
+    CHECK(malformed(L"a\nb,\"c\"d\n") == 2);       // Text after the closing quote.
+    CHECK(malformed(L"a\nb,\"c\" ,d\n") == 2);
+    CHECK(malformed(L"a\n\"b\nc\nd\n") == 2);      // Never closed: where it opened.
+    CHECK(malformed(L"a\n\"b\r\nc\"\r\n\"") == 4);
+    CHECK(malformed(L"\"a\"\r\n\"b\"") == 0);
+    CHECK(ParseCsv(L"").rows.empty() && ParseCsv(L"\r\n\n").rows.empty());
 }
 
 TEST(ChromeImportExport) {
@@ -446,75 +469,204 @@ TEST(ChromeImportExport) {
 }
 
 TEST(ImportKeepsEveryNote) {
-    const std::wstring csv = L"name,url,username,password,note\n"
-                             L"A,u,x,p,\n"
-                             L"A,u,x,p,PIN 9999\n"    // Only the note differs.
-                             L"A,u,x,p,PIN 9999\n"    // An exact duplicate.
-                             L"Card,,,,only a note\n"
-                             L"Bare,https://b.com,,,\n"  // Nothing to keep, but not blank.
-                             L",,,,\n";
     std::vector<Entry> imported;
-    CsvLeftovers left;
-    CHECK(ImportBrowserCsv(csv, imported, &left));
-    CHECK(imported.size() == 4 && left.rows == 1 && left.columns.empty());
+    CsvReport report;
+    CHECK(ImportBrowserCsv(L"name,url,username,password,note\n"
+                           L"A,u,x,p,\n"
+                           L"A,u,x,p,PIN 9999\n"    // Only the note differs.
+                           L"A,u,x,p,PIN 9999\n"    // An exact duplicate.
+                           L"Card,,,,only a note\n"
+                           L"Bare,https://b.com,,,\n"  // Nothing to keep, but not blank.
+                           L",,,,\n",
+                           imported, &report));
+    CHECK(imported.size() == 4 && report.emptyRows == 1 && !report.doubtfulLine && report.columns.empty() && !report.Exact());
     CHECK(imported[3].name == L"Card" && imported[3].notes == L"only a note");
 
     std::vector<Entry> vault{{L"A", L"u", L"x", L"p", L"", 1, 1}, {L"Two", L"", L"", L"p", L"line 1\nline 2", 1, 1}};
-    imported.push_back({L"Two", L"", L"", L"p", L"line 1\r\nline 2", 0, 0});  // The same note.
+    imported.push_back({L"Two", L"", L"", L"p", L"line 1\r\nline 2", 0, 0});  // Not exactly the same.
+    CHECK(!ContainsAll(vault, imported));
     const MergeResult result = MergeEntries(vault, imported, 77);
-    CHECK(result.added == 2 && result.duplicates == 3);
-    CHECK(imported.empty() && vault.size() == 4);
+    CHECK(result.added == 3 && result.duplicates == 2);
+    CHECK(vault.size() == 5 && ContainsAll(vault, imported));
     CHECK(vault[0].modified == 1);
     CHECK(vault[2].notes == L"PIN 9999" && vault[2].password == L"p" && vault[2].modified == 77);
     CHECK(vault[3].name == L"Card" && vault[3].created == 77);
+    std::vector<Entry> changed = vault;
+    changed[2].notes += L" ";
+    CHECK(!ContainsAll(changed, imported));
 
     // What Obex exports comes back as duplicates only.
     std::vector<Entry> again;
-    CHECK(ImportBrowserCsv(ExportBrowserCsv(vault), again, &left));
-    CHECK(!left.Any() && again.size() == 4);
+    CHECK(ImportBrowserCsv(ExportBrowserCsv(vault), again, &report));
+    CHECK(report.Exact() && again.size() == 5);
     const MergeResult second = MergeEntries(vault, again, 88);
-    CHECK(second.added == 0 && second.duplicates == 4 && vault.size() == 4);
+    CHECK(second.added == 0 && second.duplicates == 5 && vault.size() == 5);
+}
+
+TEST(ImportDoubts) {
+    const auto read = [](const wchar_t* csv, bool ok = true) {
+        std::vector<Entry> entries;
+        CsvReport report;
+        CHECK(ImportBrowserCsv(csv, entries, &report) == ok);
+        CHECK(ok || entries.empty());
+        return report;
+    };
+    CHECK(read(L"name,username,password\nA,u,\"p\"\"q\"\n").Exact());
+    CHECK(read(L"name,username,password\nA,u,p\nB,u,p\"q\n").doubtfulLine == 3);
+    CHECK(read(L"name,username,password\nA,u,p\nB,u\nC,u,p,\n").doubtfulLine == 3);  // Fewer and more values.
+    CHECK(read(L"name,username,password\nA,u,p\"q\nB,u\n").doubtfulLine == 2);
+    CHECK(read(L"name,username,password,note\nA,u,p,line 1\nline 2\n").doubtfulLine == 3);  // Unquoted line break.
+    CHECK(read(L"name,username,password\nA,u,\"p\"x\n", false).malformedLine == 2);
+    CHECK(read(L"name,username,password\nA,u,\"p\nB,u,p\n", false).malformedLine == 2);
 }
 
 TEST(ImportNamesColumnsLeftOut) {
     using Columns = std::vector<std::wstring>;
     const auto columns = [](const wchar_t* csv) {
         std::vector<Entry> entries;
-        CsvLeftovers left;
-        CHECK(ImportBrowserCsv(csv, entries, &left));
-        CHECK(!entries.empty() && entries[0].password == L"p" && left.rows == 0);
-        return left.columns;
+        CsvReport report;
+        CHECK(ImportBrowserCsv(csv, entries, &report));
+        CHECK(!entries.empty() && entries[0].password == L"p" && report.emptyRows == 0);
+        return report.columns;
     };
     // Browsers: nothing is lost, so the file can be deleted.
     CHECK(columns(L"name,url,username,password,note\nA,https://a.com,u,p,n\n").empty());
     CHECK(columns(L"\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\n"
                   L"https://a.com,u,p,,https://a.com,{1},1,2,3\n").empty());
-    // Safari, 1Password, KeePassXC, LastPass, KeePass 1.
-    CHECK(columns(L"Title,URL,Username,Password,Notes,OTPAuth\nA,a.com,u,p,n,otpauth://totp/x\n") == Columns{L"OTPAuth"});
+    // Safari, 1Password, KeePassXC, LastPass.
+    CHECK(columns(L"Title,URL,Username,Password,Notes,OTPAuth\nA,a.com,u,p,n,otpauth://totp/x\n") == Columns{L"“OTPAuth”"});
     CHECK(columns(L"Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nA,a.com,u,p,otpauth://x,false,false,,n\n") ==
-          (Columns{L"OTPAuth", L"Favorite", L"Archived"}));
+          (Columns{L"“OTPAuth”", L"“Favorite”", L"“Archived”"}));
     CHECK(columns(L"\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\",\"Icon\",\"Last Modified\",\"Created\"\n"
-                  L"Root,A,u,p,a.com,n,otpauth://x,0,2026,2025\n") == (Columns{L"Group", L"TOTP", L"Icon", L"Last Modified", L"Created"}));
+                  L"Root,A,u,p,a.com,n,otpauth://x,0,2026,2025\n") ==
+          (Columns{L"“Group”", L"“TOTP”", L"“Icon”", L"“Last Modified”", L"“Created”"}));
     CHECK(columns(L"url,username,password,totp,extra,name,grouping,fav\na.com,u,p,SECRET,my note,A,,0\n") ==
-          (Columns{L"totp", L"extra", L"fav"}));
-    CHECK(columns(L"\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\nA,u,p,a.com,c\n") ==
-          (Columns{L"Account", L"Login Name", L"Web Site", L"Comments"}));
+          (Columns{L"“totp”", L"“extra”", L"“fav”"}));
     // Unused columns don't matter; one value in any row does.
     CHECK(columns(L"name,username,password,totp\nA,u,p,\nB,u,p,\n").empty());
-    CHECK(columns(L"name,username,password,totp\nA,u,p,\nB,u,p,SECRET\n") == Columns{L"totp"});
-    // A second column for the same thing, one without a name, and extra cells.
-    CHECK(columns(L"name,url,website,username,password,\nA,a.com,b.com,u,p,x\n") == (Columns{L"website", L"(no name)"}));
-    CHECK(columns(L"name,username,password\nA,u,p,extra\n") == Columns{L"(no name)"});
+    CHECK(columns(L"name,username,password,totp\nA,u,p,\nB,u,p,SECRET\n") == Columns{L"“totp”"});
+    // A second column for the same thing, one without a name, and extra values.
+    CHECK(columns(L"name,url,website,username,password,\nA,a.com,b.com,u,p,x\n") == (Columns{L"“website”", L"column 6"}));
+    CHECK(columns(L"name,username,password\nA,u,p,extra\n") == Columns{L"column 4"});
+    // Text from the file is never shown, and counts even over an empty column.
+    CHECK(columns(L"name,username,password,hunter2,s3cret!\nA,u,p,x,\n") == (Columns{L"column 4", L"column 5"}));
 
-    // Also when the row itself is a duplicate or is left out.
     std::vector<Entry> entries;
-    CsvLeftovers left;
-    CHECK(ImportBrowserCsv(L"name,username,password,totp\nOnly 2FA,,,SECRET\n", entries, &left));
-    CHECK(entries.empty() && left.rows == 1 && left.columns == Columns{L"totp"});
-    // Bitwarden calls its columns login_password and so on: not imported at all.
-    CHECK(!ImportBrowserCsv(L"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
-                            L",,login,A,,,0,a.com,u,p,SECRET\n", entries, &left));
-    CHECK(entries.empty());
+    CsvReport report;
+    CHECK(ImportBrowserCsv(L"name,username,password,totp\nOnly 2FA,,,SECRET\n", entries, &report));
+    CHECK(entries.empty() && report.emptyRows == 1 && report.columns == Columns{L"“totp”"});
+    // Not imported at all: Bitwarden and KeePass 1 have other names, and in the
+    // last one "password" is somebody's password.
+    for (const wchar_t* other : {L"folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,A,,,0,a,u,p,S\n",
+                                 L"\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\nA,u,p,a.com,c\n",
+                                 L"Bank,https://b.com,ana@x.com,password\nOther,https://c.com,ana@x.com,SECRET\n"}) {
+        CHECK(!ImportBrowserCsv(other, entries, &report));
+        CHECK(entries.empty() && report.columns.empty());
+    }
+}
+
+// Random CSV files, some of them badly written: either every value arrives
+// exactly as it was, or the report says there's a doubt and the file is kept.
+TEST(ImportFuzz) {
+    std::mt19937 random(20261222);  // Always the same files, so a failure can be repeated.
+    const auto below = [&random](size_t bound) { return static_cast<size_t>(random() % bound); };
+    const std::wstring pieces[] = {L"a", L"B", L"7", L" ", L",", L"\"", L"\"\"", L"\n", L"\r\n", L"\r", L"\t", L";", L"'", L"=", L"\\",
+                                   L"\u00f1", L"\u20ac", L"\u65e5", L"\U0001F511", L"\ufeff", L"\ufffd", L"password"};
+    const auto text = [&] {
+        std::wstring value;
+        for (size_t n = below(7); n > 0; --n) value += pieces[below(std::size(pieces))];
+        return value;
+    };
+    const auto quote = [](const std::wstring& value) {
+        std::wstring quoted = L"\"";
+        for (wchar_t c : value) quoted += c == L'"' ? L"\"\"" : std::wstring(1, c);
+        return quoted + L"\"";
+    };
+    const fs::path dir = ScratchDir();
+    Vault vault;
+    vault.Create(dir / L"vault.obex", L"fuzz password 123", NewRecoveryCode());
+    int exact = 0, doubtful = 0, refused = 0;
+    for (int round = 0; round < 4000; ++round) {
+        std::vector<Entry> written(1 + below(4));
+        for (Entry& e : written) e = {text(), text(), text(), text(), text(), 0, 0};
+        const bool exported = below(3) == 0;
+        bool looksQuoted = false;  // Badly written, but nobody could tell
+        std::wstring csv;
+        if (exported) {
+            csv = ExportBrowserCsv(written);
+        } else {
+            // By hand: fields with and without quotes, and at most one defect a file.
+            const size_t defect = below(8);
+            const size_t badRow = below(written.size()), badField = below(5);
+            const std::wstring lineBreak = below(2) ? L"\r\n" : L"\n";
+            csv = L"name,url,username,password,note" + std::wstring(defect == 5 ? L",totp" : L"") + lineBreak;
+            for (size_t r = 0; r < written.size(); ++r) {
+                const Entry& e = written[r];
+                const std::wstring* fields[] = {&e.name, &e.url, &e.username, &e.password, &e.notes};
+                for (size_t f = 0; f < 5; ++f) {
+                    const bool bad = r == badRow && f == badField;
+                    if (f) csv += L',';
+                    std::wstring cell = below(2) || fields[f]->find_first_of(L",\"\r\n") != std::wstring::npos ? quote(*fields[f]) : *fields[f];
+                    if (bad && defect == 1) cell = *fields[f];                // Not quoted, needed or not.
+                    if (bad && defect == 2) cell = quote(*fields[f]) + L"x";  // Text after the quote.
+                    if (bad && defect == 3) cell = quote(*fields[f]).substr(0, fields[f]->size() / 2 + 1);  // Cut short.
+                    // Cut right after a quote of its own, or bare and starting with one, it reads as a well-formed value.
+                    if (bad && ((defect == 1 && fields[f]->starts_with(L'"')) || (defect == 3 && fields[f]->find(L'"') != std::wstring::npos))) {
+                        looksQuoted = true;
+                    }
+                    if (bad && defect == 4) cell += L",more";
+                    csv += cell;
+                }
+                if (defect == 5) csv += r == badRow ? L",SECRET" : L",";
+                csv += lineBreak;
+            }
+        }
+        std::string bytes;
+        const size_t encoding = below(4);
+        if (encoding < 2) {
+            bytes = (encoding ? "\xEF\xBB\xBF" : "") + ToUtf8(csv);
+        } else {
+            bytes = "\xFF\xFE" + std::string(reinterpret_cast<const char*>(csv.data()), csv.size() * 2);
+        }
+        const bool damaged = !exported && below(6) == 0;
+        if (damaged) bytes.insert(below(bytes.size() + 1), 1, "\xFF\x80\xC3\0"[below(4)]);
+
+        CHECK(WriteFileFlushed(dir / L"in.csv", bytes));
+        HeldFile file;
+        CHECK(file.Open(dir / L"in.csv") && file.IsHeld());
+        const auto content = file.Read(1 << 20);
+        CHECK(content && *content == bytes);
+        const auto decoded = DecodeStrict(*content);
+        std::vector<Entry> imported;
+        CsvReport report;
+        if (!decoded || !ImportBrowserCsv(*decoded, imported, &report)) {
+            CHECK(!exported);
+            ++refused;
+            continue;
+        }
+        if (!report.Exact()) {
+            // Only a row without username, password and note leaves a good file in doubt.
+            CHECK(!exported || (report.emptyRows && !report.doubtfulLine && report.columns.empty()));
+            ++doubtful;
+            continue;
+        }
+        ++exact;
+        if (damaged || looksQuoted) continue;
+        // Offered for deletion: everything written has to be in the vault file.
+        std::vector<Entry> expected;
+        for (Entry e : written) {
+            if (e.name.empty()) e.name = e.url;
+            if (!e.name.empty() || !e.username.empty() || !e.password.empty() || !e.notes.empty()) expected.push_back(e);
+        }
+        CHECK(ContainsAll(imported, expected) && ContainsAll(expected, imported));
+        if (round % 40) continue;
+        MergeEntries(vault.entries, imported, 1);
+        CHECK(vault.Save());
+        Vault saved;
+        CHECK(saved.OpenWithKey(dir / L"vault.obex", vault.key()) == Vault::Result::Ok);
+        CHECK(ContainsAll(saved.entries, expected));
+    }
+    CHECK(exact > 1000 && doubtful > 200 && refused > 200);
 }
 
 TEST(HeldFileDeletesOnlyWhatItRead) {

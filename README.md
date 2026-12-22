@@ -74,7 +74,7 @@ When you create the vault, Obex shows a **recovery code** like `K7QM-2XRP-9WFD-�
 
 1. In Chrome go to `chrome://password-manager/settings` (in Edge, `edge://wallet/passwords`) and export your passwords to a CSV file.
 2. In Obex: **Settings → Import from Chrome or Edge…** and pick the file. Entries already in your vault are skipped.
-3. Obex offers to delete the CSV afterwards: it holds your passwords in plain text.
+3. Obex offers to delete the CSV afterwards, if everything in it is in your vault: it holds your passwords in plain text.
 
 ### 💾 Backups
 

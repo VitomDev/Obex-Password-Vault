@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <ctime>
-#include <fstream>
 
 namespace obex {
 
@@ -31,6 +30,7 @@ constexpr UINT_PTR kHelloFocusTimer = 3;
 constexpr int kHeaderHeight = 64;
 constexpr int kClipboardSeconds = 30;
 constexpr int kBackups = 5;
+constexpr size_t kMaxImport = 64 << 20;
 
 enum HeaderId { kTabVault = 100, kTabGenerator, kTabHash, kLockButton, kSettingsButton };
 
@@ -855,21 +855,6 @@ void MainWindow::Import() {
         return;
     }
 
-    std::string bytes;
-    bool complete = false;
-    {
-        // Closed again right here, or the file couldn't be deleted below.
-        std::ifstream in(file, std::ios::binary);
-        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        std::error_code error;
-        complete = in.is_open() && fs::file_size(file, error) == bytes.size() && !error;
-    }
-    std::wstring text = FromUtf8(bytes);
-    Wipe(bytes);
-    std::vector<Entry> imported;
-    CsvLeftovers left;
-    const bool ok = complete && ImportBrowserCsv(text, imported, &left);
-    Wipe(text);
     const auto report = [this](const std::wstring& message, bool error) {
         if (screen_ == Screen::Settings) {
             settingsPanel_.SetStatus(message, error);
@@ -877,12 +862,34 @@ void MainWindow::Import() {
             MessageBoxW(window_, message.c_str(), L"Obex Password Vault", MB_OK | (error ? MB_ICONWARNING : MB_ICONINFORMATION));
         }
     };
-    if (!complete) {
-        report(L"Couldn't read that file.", true);
+
+    // Held until the end, so what gets deleted is exactly what was read.
+    HeldFile csv;
+    std::optional<std::string> bytes;
+    if (csv.Open(file)) bytes = csv.Read(kMaxImport);
+    if (!bytes) {
+        report(L"Couldn't read that file. Nothing was imported.", true);
         return;
     }
+    std::optional<std::wstring> text = DecodeStrict(*bytes);
+    Wipe(*bytes);
+    if (!text) {
+        report(L"That file isn't UTF-8 text, so some characters could be wrong. Export it again as UTF-8. Nothing was imported.", true);
+        return;
+    }
+    std::vector<Entry> imported;
+    const auto wipeImported = [&imported] {
+        for (Entry& e : imported) e.Wipe();
+        imported.clear();
+    };
+    CsvReport read;
+    const bool ok = ImportBrowserCsv(*text, imported, &read);
+    Wipe(*text);
     if (!ok) {
-        report(L"That file doesn't look like a password export from Chrome or Edge.", true);
+        report(read.malformedLine ? L"That CSV file has a quote out of place in line " + std::to_wstring(read.malformedLine) +
+                                        L". Export it again. Nothing was imported."
+                                  : std::wstring(L"That file doesn't look like a password export from Chrome or Edge."),
+               true);
         return;
     }
 
@@ -894,27 +901,44 @@ void MainWindow::Import() {
         // Take them out again, or a second try would count them as imported.
         for (size_t i = before; i < vault_.entries.size(); ++i) vault_.entries[i].Wipe();
         vault_.entries.erase(vault_.entries.begin() + before, vault_.entries.end());
+        wipeImported();
         report(L"Couldn't save the vault file. Nothing was imported.", true);
         return;
     }
+    // Read the vault file back: the CSV goes only if everything is in there.
+    bool verified = false;
+    {
+        Vault saved;
+        verified = saved.OpenWithKey(VaultPath(), vault_.key()) == Vault::Result::Ok && ContainsAll(saved.entries, imported);
+    }
+    wipeImported();
     vaultPanel_.Reload();
     std::wstring message = L"Imported " + std::to_wstring(added) + (added == 1 ? L" password" : L" passwords");
     if (duplicates) message += L" (" + std::to_wstring(duplicates) + L" already in your vault)";
     message += L".";
-    if (left.Any()) {
-        // Something in the file isn't in the vault: don't offer to delete it.
-        if (!left.columns.empty()) {
-            std::wstring columns;
-            for (const std::wstring& column : left.columns) columns += (columns.empty() ? L"“" : L", “") + column + L"”";
-            message += L"\n\nObex doesn't import these columns, and they have data: " + columns + L".";
-        }
-        if (left.rows) {
-            message += L"\n\n" + std::to_wstring(left.rows) +
-                       (left.rows == 1 ? L" row was skipped: it has no username, password or note."
+
+    // Any doubt about the file means keeping it, and saying why.
+    std::wstring doubts;
+    if (!read.columns.empty()) {
+        std::wstring columns;
+        for (const std::wstring& column : read.columns) columns += (columns.empty() ? L"" : L", ") + column;
+        doubts += L"\n\nIt has data that Obex doesn't import, in " + columns + L".";
+    }
+    if (read.emptyRows) {
+        doubts += L"\n\n" + std::to_wstring(read.emptyRows) +
+                  (read.emptyRows == 1 ? L" row was skipped: it has no username, password or note."
                                        : L" rows were skipped: they have no username, password or note.");
-        }
-        message += L"\n\nThis file may be the only place with that data, so keep it until you've copied what you need. "
-                   L"It has your passwords in plain text: delete it yourself afterwards.";
+    }
+    if (read.doubtfulLine) {
+        doubts += L"\n\nLine " + std::to_wstring(read.doubtfulLine) +
+                  L" can be read in more than one way: it has a quote inside a value, a different line break or a different number of values. "
+                  L"Check that password in your vault.";
+    }
+    if (!verified) doubts += L"\n\nObex couldn't check that all of them are in the saved vault file.";
+    if (!csv.IsHeld()) doubts += L"\n\nAnother app has the file open, or it can't be changed there.";
+    if (!doubts.empty()) {
+        message += L"\n\nObex didn't delete the CSV file:" + doubts +
+                   L"\n\nKeep it until you've checked that nothing is missing, then delete it yourself: it has your passwords in plain text.";
         MessageBoxW(window_, message.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
         return;
     }
@@ -926,11 +950,14 @@ void MainWindow::Import() {
                  L"Delete file", true)) {
         return;
     }
-    if (!DeleteFileW(file) && GetLastError() != ERROR_FILE_NOT_FOUND) {
-        const std::wstring failed = L"Couldn't delete the CSV file. It may be open in another app or be read-only.\n\n" + std::wstring(file) +
-                                    L"\n\nIt still has your passwords in plain text: delete it yourself.";
-        MessageBoxW(window_, failed.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
-    }
+    const HeldFile::Deleted deleted = csv.Delete();
+    if (deleted == HeldFile::Deleted::Yes) return;
+    const std::wstring failed =
+        (deleted == HeldFile::Deleted::Changed
+             ? L"The CSV file changed after Obex read it, so it wasn't deleted. Import it again to get what's new.\n\n"
+             : L"Couldn't delete the CSV file. It may be read-only.\n\n") +
+        std::wstring(file) + L"\n\nIt still has your passwords in plain text: delete it yourself when you don't need it.";
+    MessageBoxW(window_, failed.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
 }
 
 void MainWindow::Export() {
