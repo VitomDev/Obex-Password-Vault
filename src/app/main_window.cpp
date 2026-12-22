@@ -3,6 +3,7 @@
 #include "app/resource.h"
 #include "core/clipboard.h"
 #include "core/csv.h"
+#include "core/files.h"
 #include "core/paths.h"
 #include "core/text.h"
 
@@ -788,10 +789,9 @@ void MainWindow::Export() {
     std::wstring csv = ExportBrowserCsv(vault_.entries);
     std::string utf8 = ToUtf8(csv);
     Wipe(csv);
-    std::ofstream out(*file, std::ios::binary | std::ios::trunc);
-    out.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+    const bool saved = WriteFileFlushed(*file, utf8);
     Wipe(utf8);
-    if (out) {
+    if (saved) {
         settingsPanel_.SetStatus(L"Exported " + std::to_wstring(vault_.entries.size()) + L" passwords. Delete the file when you're done.");
     } else {
         settingsPanel_.SetStatus(L"Couldn't write the file there. Try another folder.", true);

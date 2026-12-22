@@ -1,5 +1,7 @@
 #include "core/hello.h"
 
+#include "core/files.h"
+
 #include <windows.h>
 #include <dpapi.h>
 
@@ -113,10 +115,9 @@ bool SaveHelloState(const std::filesystem::path& path, const HelloState& state) 
     if (!CryptProtectData(&in, L"Obex", &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file.write(reinterpret_cast<const char*>(out.pbData), out.cbData);
+    const bool saved = WriteFileFlushed(path, std::span<const uint8_t>(out.pbData, out.cbData));
     LocalFree(out.pbData);
-    return static_cast<bool>(file);
+    return saved;
 }
 
 HelloState MakeHelloState(std::span<const uint8_t> challenge, std::span<const uint8_t> signature, const Key& vaultKey) {

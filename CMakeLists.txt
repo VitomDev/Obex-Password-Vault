@@ -16,6 +16,7 @@ add_library(obexcore STATIC
     src/core/clipboard.cpp
     src/core/crypto.cpp
     src/core/csv.cpp
+    src/core/files.cpp
     src/core/generator.cpp
     src/core/hello.cpp
     src/core/hotkey.cpp

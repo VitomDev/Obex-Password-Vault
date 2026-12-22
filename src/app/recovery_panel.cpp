@@ -1,6 +1,7 @@
 #include "app/recovery_panel.h"
 
 #include "core/crypto.h"
+#include "core/files.h"
 #include "core/paths.h"
 #include "core/text.h"
 #include "core/vault.h"
@@ -8,7 +9,6 @@
 #include <commdlg.h>
 
 #include <ctime>
-#include <fstream>
 
 namespace obex {
 
@@ -191,10 +191,10 @@ void RecoveryPanel::SaveSheet() {
     dialog.lpstrDefExt = L"txt";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetSaveFileNameW(&dialog)) return;
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    const std::string text = "\xEF\xBB\xBF" + ToUtf8(ToWindowsLineBreaks(EmergencySheet(code_)));
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    error_ = out ? L"" : L"Couldn't save the file there. Try another folder.";
+    std::string text = "\xEF\xBB\xBF" + ToUtf8(ToWindowsLineBreaks(EmergencySheet(code_)));
+    const bool saved = WriteFileFlushed(file, text);
+    Wipe(text);
+    error_ = saved ? L"" : L"Couldn't save the file there. Try another folder.";
     Layout();
     Repaint();
 }

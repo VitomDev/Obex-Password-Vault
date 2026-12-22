@@ -1,5 +1,6 @@
 #include "core/vault.h"
 
+#include "core/files.h"
 #include "core/text.h"
 
 #include <windows.h>
@@ -291,12 +292,9 @@ bool Vault::Save(const fs::path& backupDir, int backups) {
     fs::create_directories(path_.parent_path(), error);
     KeepBackup(path_, backupDir, backups);
     const fs::path temp = path_.wstring() + L".tmp";
-    {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
-        out.flush();
-        if (!out) return false;
-    }
+    // On the disk before it replaces the vault: a power cut right after the
+    // rename must not leave an empty file.
+    if (!WriteFileFlushed(temp, file)) return false;
     return MoveFileExW(temp.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
 }
 
