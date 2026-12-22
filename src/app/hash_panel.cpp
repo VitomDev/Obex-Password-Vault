@@ -1,6 +1,7 @@
 #include "app/hash_panel.h"
 
 #include "core/crypto.h"
+#include "core/files.h"
 #include "core/text.h"
 
 #include <commctrl.h>
@@ -285,6 +286,11 @@ void HashPanel::ChooseChecksumList() {
             }
             if (hash.size() != 64 || !IsHex(hash)) continue;
             ++total;
+            // The list may come from anywhere: it only gets to name files next to it.
+            if (!IsPlainRelativeName(name)) {
+                problems += L"\n" + name + L": skipped, it isn't in this folder";
+                continue;
+            }
             const fs::path target = list.parent_path() / name;
             const auto digests = HashFileAll(target, stop_);
             if (!digests) {

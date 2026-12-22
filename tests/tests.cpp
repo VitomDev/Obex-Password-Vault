@@ -332,6 +332,16 @@ TEST(VaultRejectsHugeIterations) {
     }
 }
 
+TEST(PlainRelativeNames) {
+    for (const wchar_t* name : {L"setup.exe", L"my file.zip", L"sub/setup.exe", L"sub\\deep\\a.bin", L"./setup.exe", L".hidden", L"a..b", L"..a"}) {
+        CHECK(IsPlainRelativeName(name));
+    }
+    for (const wchar_t* name : {L"", L"..", L"../x", L"..\\x", L"sub/../../x", L"sub\\..", L".. /x", L"... /x", L"C:\\x", L"C:x", L"c:/x", L"\\x",
+                                L"/x", L"\\\\server\\share\\x", L"//server/share/x", L"\\\\?\\C:\\x", L"\\\\.\\pipe\\x", L"x:stream", L"sub/"}) {
+        CHECK(!IsPlainRelativeName(name));
+    }
+}
+
 TEST(BackupsKeepOnePerDay) {
     const fs::path dir = ScratchDir();
     const fs::path path = dir / L"vault.obex";

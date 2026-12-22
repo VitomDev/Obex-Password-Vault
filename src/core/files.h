@@ -12,4 +12,8 @@ namespace obex {
 bool WriteFileFlushed(const std::filesystem::path& path, std::span<const uint8_t> data);
 bool WriteFileFlushed(const std::filesystem::path& path, std::string_view text);
 
+// True for a name inside the folder it is relative to: "setup.exe" or
+// "sub/setup.exe", but no "..", root, drive, network path or stream.
+bool IsPlainRelativeName(std::wstring_view name);
+
 }  // namespace obex
