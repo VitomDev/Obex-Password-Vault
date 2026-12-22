@@ -1,5 +1,7 @@
 #include "core/files.h"
 
+#include "core/crypto.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -28,6 +30,66 @@ bool WriteFileFlushed(const std::filesystem::path& path, std::span<const uint8_t
 
 bool WriteFileFlushed(const std::filesystem::path& path, std::string_view text) {
     return WriteFileFlushed(path, std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+}
+
+bool HeldFile::Open(const std::filesystem::path& path) {
+    Close();
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    held_ = file != INVALID_HANDLE_VALUE;
+    if (!held_) {
+        file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
+    if (file == INVALID_HANDLE_VALUE) return false;
+    file_ = file;
+    return true;
+}
+
+void HeldFile::Close() {
+    if (file_) CloseHandle(file_);
+    file_ = nullptr;
+    held_ = false;
+    hash_.clear();
+}
+
+std::optional<std::string> HeldFile::Read(size_t limit) {
+    hash_.clear();
+    LARGE_INTEGER size{};
+    LARGE_INTEGER start{};
+    if (!file_ || !GetFileSizeEx(file_, &size) || static_cast<ULONGLONG>(size.QuadPart) > limit) return std::nullopt;
+    if (!SetFilePointerEx(file_, start, nullptr, FILE_BEGIN)) return std::nullopt;
+    // One more byte than its size: that read has to find the end.
+    std::string bytes(static_cast<size_t>(size.QuadPart) + 1, '\0');
+    size_t at = 0;
+    DWORD read = 0;
+    bool ok = true;
+    do {
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(bytes.size() - at, 1 << 20));
+        ok = ReadFile(file_, bytes.data() + at, chunk, &read, nullptr) != FALSE;
+        at += read;
+    } while (ok && read > 0 && at < bytes.size());
+    if (!ok || at != static_cast<size_t>(size.QuadPart)) {
+        Wipe(bytes);
+        return std::nullopt;
+    }
+    bytes.resize(at);
+    hash_ = Hash(HashAlgorithm::Sha256, std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+    return bytes;
+}
+
+HeldFile::Deleted HeldFile::Delete() {
+    if (!held_ || hash_.empty()) return Deleted::Failed;
+    // Nobody can have written to it, except on a drive that ignores the lock.
+    const std::vector<uint8_t> before = hash_;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file_, &size)) return Deleted::Failed;
+    auto now = Read(static_cast<size_t>(size.QuadPart));
+    if (now) Wipe(*now);
+    if (!now || hash_ != before) return Deleted::Changed;
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if (!SetFileInformationByHandle(file_, FileDispositionInfo, &disposition, sizeof(disposition))) return Deleted::Failed;
+    Close();
+    return Deleted::Yes;
 }
 
 bool IsPlainRelativeName(std::wstring_view name) {

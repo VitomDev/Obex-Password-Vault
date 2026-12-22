@@ -500,6 +500,54 @@ TEST(ImportNamesColumnsLeftOut) {
     CHECK(entries.empty());
 }
 
+TEST(HeldFileDeletesOnlyWhatItRead) {
+    const fs::path dir = ScratchDir();
+    const fs::path path = dir / L"in.csv";
+    const auto writable = [&path] {
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        CloseHandle(file);
+        return true;
+    };
+    CHECK(WriteFileFlushed(path, std::string_view("content")));
+    {
+        HeldFile file;
+        CHECK(!file.Open(dir / L"missing.csv"));
+        CHECK(file.Open(path) && file.IsHeld());
+        CHECK(file.Delete() == HeldFile::Deleted::Failed);  // Not read yet.
+        CHECK(!file.Read(6));
+        CHECK(file.Read(7) == "content");
+        // While it's held nobody can write, rename, replace or delete it.
+        CHECK(!writable());
+        CHECK(!DeleteFileW(path.c_str()));
+        CHECK(!MoveFileW(path.c_str(), (dir / L"other.csv").c_str()));
+        CHECK(file.Delete() == HeldFile::Deleted::Yes);
+        CHECK(!fs::exists(path));
+    }
+    // Another app is writing to it: it can be read, never deleted.
+    CHECK(WriteFileFlushed(path, std::string_view("content")));
+    HANDLE writer = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(writer != INVALID_HANDLE_VALUE);
+    {
+        HeldFile file;
+        const bool read = file.Open(path) && file.Read(100) == "content";
+        const bool held = file.IsHeld();
+        const auto deleted = file.Delete();
+        CloseHandle(writer);
+        CHECK(read && !held && deleted == HeldFile::Deleted::Failed);
+        CHECK(fs::exists(path));
+    }
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY);
+    {
+        HeldFile file;
+        CHECK(file.Open(path) && file.Read(100));
+        CHECK(file.Delete() == HeldFile::Deleted::Failed);
+    }
+    CHECK(fs::exists(path) && !writable());
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    CHECK(writable());  // Closed again.
+}
+
 TEST(GeneratorRules) {
     GeneratorOptions options;
     options.length = 4;

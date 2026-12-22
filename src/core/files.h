@@ -2,8 +2,11 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace obex {
 
@@ -11,6 +14,31 @@ namespace obex {
 // disk, not just in a buffer. A half-written file is removed.
 bool WriteFileFlushed(const std::filesystem::path& path, std::span<const uint8_t> data);
 bool WriteFileFlushed(const std::filesystem::path& path, std::string_view text);
+
+// A file to read and maybe delete, held so that nobody can write, rename or
+// replace it in between.
+class HeldFile {
+public:
+    HeldFile() = default;
+    ~HeldFile() { Close(); }
+    HeldFile(const HeldFile&) = delete;
+    HeldFile& operator=(const HeldFile&) = delete;
+
+    // If another app is using it, it's still opened, but not held.
+    bool Open(const std::filesystem::path& path);
+    void Close();
+    bool IsHeld() const { return held_; }
+    // All of it, or nothing if it's bigger than `limit` or changes meanwhile.
+    std::optional<std::string> Read(size_t limit);
+    // Deletes it, only if it's held and still what Read() returned.
+    enum class Deleted { Yes, Changed, Failed };
+    Deleted Delete();
+
+private:
+    void* file_ = nullptr;
+    bool held_ = false;
+    std::vector<uint8_t> hash_;  // SHA-256 of what was read; empty before
+};
 
 // True for a name inside the folder it is relative to: "setup.exe" or
 // "sub/setup.exe", but no "..", root, drive, network path or stream.
