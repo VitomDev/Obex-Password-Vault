@@ -321,8 +321,9 @@ std::wstring Panel::GetText(int id) const {
 }
 
 void Panel::SetText(int id, std::wstring_view text) {
-    const std::wstring value(text);
+    std::wstring value(text);
     SetWindowTextW(Item(id), value.c_str());
+    Wipe(value);  // It may be a password.
 }
 
 void Panel::WipeText(int id) {

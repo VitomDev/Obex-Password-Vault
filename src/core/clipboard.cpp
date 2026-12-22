@@ -37,6 +37,8 @@ DWORD SetClipboardText(HWND owner, std::wstring_view text, bool secret) {
     if (!memory) return 0;
 
     if (!OpenClipboardWithRetry(owner)) {
+        SecureZeroMemory(GlobalLock(memory), GlobalSize(memory));
+        GlobalUnlock(memory);
         GlobalFree(memory);
         return 0;
     }

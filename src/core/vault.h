@@ -29,6 +29,10 @@ struct Entry {
 // The entry with this id, or null. Positions change with every sort, import
 // or quick save; ids don't.
 Entry* FindEntry(std::vector<Entry>& entries, uint64_t id);
+// Makes room for more. A vector that grows by itself leaves copies of short
+// passwords in the memory it frees; this wipes them.
+void ReserveEntries(std::vector<Entry>& entries, size_t count);
+void AddEntry(std::vector<Entry>& entries, const Entry& entry);
 
 // A random 24-character code in groups of four: K7QM-2XRP-9WFD-...
 std::wstring NewRecoveryCode();

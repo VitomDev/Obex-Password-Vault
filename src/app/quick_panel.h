@@ -15,7 +15,7 @@ class QuickPanel : public Panel {
 public:
     std::function<void(const std::wstring& password)> onCopy;
     // Copies and stores the entry; the main window unlocks first if needed.
-    std::function<void(Entry entry)> onSave;
+    std::function<void(const Entry& entry)> onSave;
     std::function<void()> onOpenObex;
     std::function<void()> onClose;
     std::function<void()> onOptionsChanged;

@@ -210,11 +210,16 @@ void VaultPanel::Select(uint64_t entry) {
 void VaultPanel::ShowEntry() {
     if (!editing_) {
         const Entry* e = Current();
-        SetText(kName, e ? e->name : L"");
-        SetText(kUrl, e ? e->url : L"");
-        SetText(kUser, e ? e->username : L"");
-        SetText(kPassword, e ? e->password : L"");
-        SetText(kNotes, e ? ToWindowsLineBreaks(e->notes) : L"");
+        // By reference: `e ? e->password : L""` makes a copy that nobody wipes.
+        const Entry none;
+        const Entry& shown = e ? *e : none;
+        SetText(kName, shown.name);
+        SetText(kUrl, shown.url);
+        SetText(kUser, shown.username);
+        SetText(kPassword, shown.password);
+        std::wstring notes = ToWindowsLineBreaks(shown.notes);
+        SetText(kNotes, notes);
+        Wipe(notes);
     }
     SendMessageW(Item(kPassword), EM_SETPASSWORDCHAR, reveal_ ? 0 : L'●', 0);
     SetButton(kReveal, reveal_ ? icons::kHide : icons::kView, L"");
@@ -230,6 +235,12 @@ void VaultPanel::SetEditing(bool editing) {
     EnableWindow(Item(kNew), !editing);
 }
 
+void VaultPanel::Generate() {
+    std::wstring password = onGenerate();
+    SetText(kPassword, password);
+    Wipe(password);
+}
+
 void VaultPanel::StartEdit(bool isNew) {
     isNew_ = isNew;
     error_.clear();
@@ -237,7 +248,7 @@ void VaultPanel::StartEdit(bool isNew) {
         selected_ = 0;
         SendMessageW(Item(kList), LB_SETCURSEL, static_cast<WPARAM>(-1), 0);
         for (int id : {kName, kUrl, kUser, kPassword, kNotes}) SetText(id, L"");
-        if (onGenerate) SetText(kPassword, onGenerate());
+        if (onGenerate) Generate();
         reveal_ = true;
     }
     SetEditing(true);
@@ -262,17 +273,20 @@ void VaultPanel::SaveEdit() {
     entry.name = name;
     entry.url = url;
     entry.username = Trim(GetText(kUser));
-    entry.password = GetText(kPassword);
+    std::wstring password = GetText(kPassword);
+    const WipeGuard wipe(password);
+    entry.password = password;
     entry.notes = ToUnixLineBreaks(GetText(kNotes));
     entry.modified = UnixNow();
     if (isNew_ || !Current()) {
         entry.created = entry.modified;
         selected_ = entry.id;
-        entries_->push_back(std::move(entry));
+        AddEntry(*entries_, entry);
     } else {
         Current()->Wipe();
-        *Current() = std::move(entry);
+        *Current() = entry;
     }
+    entry.Wipe();  // Moving it would leave a short password behind.
     if (onChanged && !onChanged()) {
         unsaved_.insert(selected_);
         error_ = L"Couldn't save the vault file. Your change is kept until Obex locks or closes.";
@@ -325,7 +339,8 @@ void VaultPanel::Delete() {
 }
 
 void VaultPanel::Copy(int field, int button) {
-    const std::wstring text = GetText(field);
+    std::wstring text = GetText(field);
+    const WipeGuard wipe(text);
     if (text.empty() || !onCopy) return;
     onCopy(text, field == kPassword);
     FlashCopied(button);
@@ -587,7 +602,7 @@ void VaultPanel::OnCommand(int id, int code) {
             break;
         case kGenerate:
             if (onGenerate) {
-                SetText(kPassword, onGenerate());
+                Generate();
                 reveal_ = true;
                 ShowEntry();
             }

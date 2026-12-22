@@ -59,4 +59,17 @@ void Wipe(T& container) {
     if (!container.empty()) Wipe(container.data(), container.size() * sizeof(container[0]));
 }
 
+// Wipes a local copy of a secret on every way out of its scope.
+template <typename T>
+class WipeGuard {
+public:
+    explicit WipeGuard(T& container) : container_(container) {}
+    ~WipeGuard() { Wipe(container_); }
+    WipeGuard(const WipeGuard&) = delete;
+    WipeGuard& operator=(const WipeGuard&) = delete;
+
+private:
+    T& container_;
+};
+
 }  // namespace obex

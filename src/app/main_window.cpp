@@ -256,7 +256,7 @@ void MainWindow::ConnectPanels() {
         VerifyMaster(Verify::EnableHello, L"Turn on Windows Hello", L"Confirm your master password to unlock Obex with Windows Hello from now on.");
     };
     quick_.onCopy = [this](const std::wstring& text) { Copy(text, true); };
-    quick_.onSave = [this](Entry entry) { SaveQuickEntry(std::move(entry)); };
+    quick_.onSave = [this](const Entry& entry) { SaveQuickEntry(entry); };
     quick_.onOpenObex = [this] {
         HideQuick();
         Show(true);
@@ -543,9 +543,8 @@ void MainWindow::HideQuick() {
     quick_.Clear();
 }
 
-void MainWindow::SaveQuickEntry(Entry entry) {
+void MainWindow::SaveQuickEntry(const Entry& entry) {
     Copy(entry.password, true);
-    entry.created = entry.modified = UnixNow();
     const std::wstring name = entry.name;
     uint64_t id = entry.id;
     // Saving again after a failure is the same entry, not another one.
@@ -555,9 +554,11 @@ void MainWindow::SaveQuickEntry(Entry entry) {
     });
     if (same != waiting_.end()) {
         id = same->entry.id;
-        entry.Wipe();
     } else {
-        waiting_.push_back({std::move(entry)});
+        // Copied once, in its place: moving a short password leaves it behind.
+        Entry& added = waiting_.emplace_back().entry;
+        added = entry;
+        added.created = added.modified = UnixNow();
     }
     if (CanSave()) {
         const bool saved = SaveWaiting();
@@ -588,7 +589,7 @@ void MainWindow::SaveQuickEntry(Entry entry) {
 bool MainWindow::SaveWaiting() {
     for (Waiting& waiting : waiting_) {
         if (waiting.added) continue;
-        vault_.entries.push_back(waiting.entry);
+        AddEntry(vault_.entries, waiting.entry);
         waiting.added = true;
     }
     return SaveVault();

@@ -101,6 +101,22 @@ Entry* FindEntry(std::vector<Entry>& entries, uint64_t id) {
     return found != entries.end() ? &*found : nullptr;
 }
 
+void ReserveEntries(std::vector<Entry>& entries, size_t count) {
+    if (count <= entries.capacity()) return;
+    std::vector<Entry> grown;
+    grown.reserve(count);
+    for (Entry& e : entries) {
+        grown.push_back(e);
+        e.Wipe();
+    }
+    entries.swap(grown);
+}
+
+void AddEntry(std::vector<Entry>& entries, const Entry& entry) {
+    if (entries.size() == entries.capacity()) ReserveEntries(entries, entries.size() * 2 + 8);
+    entries.push_back(entry);
+}
+
 void Entry::Wipe() {
     for (std::wstring* field : {&name, &url, &username, &password, &notes}) {
         obex::Wipe(*field);
@@ -129,6 +145,12 @@ std::wstring NormalizeRecoveryCode(std::wstring_view code) {
 
 Bytes SerializeEntries(const std::vector<Entry>& entries) {
     Writer w;
+    // Room for everything at once, or growing would leave plain copies behind.
+    size_t room = 8;
+    for (const Entry& e : entries) {
+        room += 5 * 4 + 2 * 8 + 3 * (e.name.size() + e.url.size() + e.username.size() + e.password.size() + e.notes.size());
+    }
+    w.bytes.reserve(room);
     w.U32(1);
     w.U32(static_cast<uint32_t>(entries.size()));
     for (const Entry& e : entries) {

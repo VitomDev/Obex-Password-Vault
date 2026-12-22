@@ -59,7 +59,7 @@ private:
     static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK QuickProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     void HideQuick();
-    void SaveQuickEntry(Entry entry);
+    void SaveQuickEntry(const Entry& entry);
     bool SaveWaiting();
     // A new recovery code on screen isn't in vault_ until it's confirmed, so
     // saving is safe; a vault being created or recovered isn't.

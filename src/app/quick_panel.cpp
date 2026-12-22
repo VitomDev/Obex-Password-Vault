@@ -1,5 +1,6 @@
 #include "app/quick_panel.h"
 
+#include "core/crypto.h"
 #include "core/hello.h"
 #include "core/text.h"
 
@@ -95,7 +96,10 @@ void QuickPanel::Save() {
     entry.name = Trim(GetText(kName));
     entry.url = Trim(GetText(kUrl));
     entry.username = Trim(GetText(kUser));
-    entry.password = GetText(kPassword);
+    std::wstring password = GetText(kPassword);
+    const WipeGuard wipe(password);
+    const WipeGuard wipeEntry(entry.password);
+    entry.password = password;
     if (entry.name.empty()) entry.name = entry.url;
     if (entry.name.empty()) {
         SetStatus(L"Give it a name or a website to save it.", true);
@@ -103,7 +107,7 @@ void QuickPanel::Save() {
         return;
     }
     if (entry.password.empty()) return;
-    if (onSave) onSave(std::move(entry));
+    if (onSave) onSave(entry);
 }
 
 void QuickPanel::OnDefault() {
@@ -112,7 +116,8 @@ void QuickPanel::OnDefault() {
         Save();
         return;
     }
-    const std::wstring password = GetText(kPassword);
+    std::wstring password = GetText(kPassword);
+    const WipeGuard wipe(password);
     if (password.empty() || !onCopy) return;
     onCopy(password);
     if (onClose) onClose();
@@ -161,7 +166,8 @@ void QuickPanel::Layout() {
 }
 
 void QuickPanel::OnPaint(HDC dc) {
-    const std::wstring password = GetText(kPassword);
+    std::wstring password = GetText(kPassword);
+    const WipeGuard wipe(password);
     PaintStrength(dc, meter_, password.empty() ? 0 : EstimateEntropy(password));
 }
 
@@ -190,7 +196,8 @@ void QuickPanel::OnCommand(int id, int code) {
             if (code == EN_KILLFOCUS) SetText(kLength, std::to_wstring(options_->length));
             break;
         case kCopy: {
-            const std::wstring password = GetText(kPassword);
+            std::wstring password = GetText(kPassword);
+            const WipeGuard wipe(password);
             if (!password.empty() && onCopy) {
                 onCopy(password);
                 FlashCopied(kCopy);

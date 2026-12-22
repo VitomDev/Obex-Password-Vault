@@ -52,6 +52,7 @@ private:
     void Select(uint64_t entry);
     void ShowEntry();
     void StartEdit(bool isNew);
+    void Generate();
     void SaveEdit();
     void CancelEdit();
     void Delete();

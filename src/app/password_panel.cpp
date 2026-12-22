@@ -1,5 +1,6 @@
 #include "app/password_panel.h"
 
+#include "core/crypto.h"
 #include "core/generator.h"
 
 namespace obex {
@@ -193,7 +194,8 @@ void PasswordPanel::Layout() {
 
 void PasswordPanel::OnPaint(HDC dc) {
     if (meter_.right <= meter_.left) return;
-    const std::wstring password = GetText(kPassword);
+    std::wstring password = GetText(kPassword);
+    const WipeGuard wipe(password);
     const Theme& theme = style_->theme;
     const int barHeight = S(4);
     RECT bar{meter_.left, meter_.top + S(4), meter_.right, meter_.top + S(4) + barHeight};
@@ -221,8 +223,10 @@ void PasswordPanel::OnPaint(HDC dc) {
 
 void PasswordPanel::Submit() {
     if (busy_) return;
-    const std::wstring code = GetText(kCode);
-    const std::wstring password = GetText(kPassword);
+    std::wstring code = GetText(kCode);
+    std::wstring password = GetText(kPassword);
+    const WipeGuard wipeCode(code);
+    const WipeGuard wipePassword(password);
     if (mode_ == Mode::Recover && code.empty()) {
         SetError(L"Type your recovery code.");
         SetFocus(Item(kCode));
@@ -244,7 +248,9 @@ void PasswordPanel::Submit() {
             SetFocus(Item(kPassword));
             return;
         }
-        if (GetText(kConfirm) != password) {
+        std::wstring confirm = GetText(kConfirm);
+        const WipeGuard wipeConfirm(confirm);
+        if (confirm != password) {
             SetError(L"The two passwords don't match.");
             SetFocus(Item(kConfirm));
             return;
