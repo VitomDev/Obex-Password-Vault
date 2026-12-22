@@ -26,6 +26,8 @@ private:
     void Notify(const std::wstring& message);
     std::wstring RegisterHotkey();
     void Exit();
+    // Exit, unless the user would rather save what isn't in the vault yet.
+    void AskAndExit();
 
     HINSTANCE instance_ = nullptr;
     HWND window_ = nullptr;
@@ -34,6 +36,7 @@ private:
     Settings settings_;
     MainWindow main_;
     bool exiting_ = false;
+    bool asking_ = false;
 };
 
 }  // namespace obex

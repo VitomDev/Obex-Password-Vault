@@ -101,7 +101,7 @@ void TrayApp::ShowTrayMenu(POINT point) {
         case kMenuOpen: main_.Show(true); break;
         case kMenuQuick: main_.ShowQuick(); break;
         case kMenuLock: main_.Lock(); break;
-        case kMenuExit: Exit(); break;
+        case kMenuExit: AskAndExit(); break;
     }
 }
 
@@ -112,6 +112,14 @@ void TrayApp::Notify(const std::wstring& message) {
     wcscpy_s(data.szInfoTitle, L"Obex Password Vault");
     wcsncpy_s(data.szInfo, message.c_str(), _TRUNCATE);
     vitool_tray::NotifyIcon(NIM_MODIFY, &data);
+}
+
+void TrayApp::AskAndExit() {
+    if (asking_ || exiting_) return;
+    asking_ = true;
+    const bool leave = main_.ConfirmExit();
+    asking_ = false;
+    if (leave) Exit();
 }
 
 void TrayApp::Exit() {
@@ -162,8 +170,16 @@ LRESULT TrayApp::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             if (wParam == PBT_APMSUSPEND && settings_.lockWithWindows) main_.Lock();
             return TRUE;
         case WM_CLOSE:  // Sent by the installer before upgrading or uninstalling.
+            AskAndExit();
+            return 0;
+        case WM_QUERYENDSESSION:
+            // Windows shows this and lets the user go back or shut down anyway.
+            if (!main_.HasUnsaved()) return TRUE;
+            ShutdownBlockReasonCreate(window_, L"Some passwords aren't in your vault yet. Unlock Obex to save them.");
+            return FALSE;
         case WM_ENDSESSION:
-            if (message == WM_CLOSE || wParam) Exit();
+            ShutdownBlockReasonDestroy(window_);
+            if (wParam) Exit();
             return 0;
         case WM_DESTROY:
             PostQuitMessage(0);

@@ -15,6 +15,7 @@
 #include <windows.h>
 
 #include <functional>
+#include <list>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -43,6 +44,10 @@ public:
     void ShowQuick();
     void Lock();
     bool IsUnlocked() const { return vault_.IsOpen(); }
+    // True while quick passwords aren't in the vault file; tries to save them first.
+    bool HasUnsaved();
+    // Asks before an exit that would lose something. True to go on.
+    bool ConfirmExit();
     bool PreTranslate(MSG& message);
     HWND window() const { return window_; }
 
@@ -55,6 +60,10 @@ private:
     static LRESULT CALLBACK QuickProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     void HideQuick();
     void SaveQuickEntry(Entry entry);
+    bool SaveWaiting();
+    // A new recovery code on screen isn't in vault_ until it's confirmed, so
+    // saving is safe; a vault being created or recovered isn't.
+    bool CanSave() const { return vault_.IsOpen() && (pending_ == Pending::None || pending_ == Pending::NewCode); }
     LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
     void ConnectPanels();
     void Layout();
@@ -115,7 +124,14 @@ private:
     SettingsPanel settingsPanel_;
     HWND quickWindow_ = nullptr;
     QuickPanel quick_;
-    std::optional<Entry> pendingEntry_;
+    // Quick passwords that aren't in the vault file yet: made while Obex was
+    // locked, or that couldn't be written. A list never moves its items, so
+    // wiping one leaves no copy behind.
+    struct Waiting {
+        Entry entry;
+        bool added = false;  // In vault_.entries since it was opened
+    };
+    std::list<Waiting> waiting_;
 
     DWORD clipboardSequence_ = 0;
     ULONGLONG lastActivity_ = 0;

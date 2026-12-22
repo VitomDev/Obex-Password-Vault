@@ -11,6 +11,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <ctime>
 #include <fstream>
 
@@ -175,8 +176,8 @@ void MainWindow::Destroy() {
     recovery_.Clear();
     password_.Clear();
     quick_.Clear();
-    if (pendingEntry_) pendingEntry_->Wipe();
-    pendingEntry_.reset();
+    for (Waiting& waiting : waiting_) waiting.entry.Wipe();
+    waiting_.clear();
     if (quickWindow_) DestroyWindow(quickWindow_);
     quickWindow_ = nullptr;
     if (window_) DestroyWindow(window_);
@@ -488,17 +489,15 @@ void MainWindow::AfterUnlock() {
     lastActivity_ = GetTickCount64();
     uint64_t added = 0;
     bool saved = true;
-    if (pendingEntry_) {
-        added = pendingEntry_->id;
-        vault_.entries.push_back(std::move(*pendingEntry_));
-        pendingEntry_.reset();
-        saved = SaveVault();
+    if (!waiting_.empty()) {
+        added = waiting_.back().entry.id;
+        saved = SaveWaiting();
     }
     vaultPanel_.SetEntries(&vault_.entries);
     password_.SetMode(PasswordPanel::Mode::Unlock);
     ShowScreen(Screen::Vault);
     if (added) vaultPanel_.SelectEntry(added);
-    if (!saved) vaultPanel_.SetError(L"Couldn't save the vault file. This password is kept until Obex locks or closes.");
+    if (!saved) vaultPanel_.SetError(L"Couldn't save the vault file. Obex will try again with the next change.");
 }
 
 void MainWindow::ShowQuick() {
@@ -514,7 +513,7 @@ void MainWindow::ShowQuick() {
     const int height = frame.bottom;
     SetWindowPos(quickWindow_, HWND_TOPMOST, work.right - width - margin, work.bottom - height - margin, width, height, SWP_NOACTIVATE);
     quick_.SetBounds({0, 0, width, height});
-    quick_.Start(vault_.IsOpen() && pending_ == Pending::None);
+    quick_.Start(CanSave());
     ShowWindow(quickWindow_, SW_SHOW);
     SetForegroundWindow(quickWindow_);
     SendMessageW(quickWindow_, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
@@ -530,28 +529,75 @@ void MainWindow::HideQuick() {
 void MainWindow::SaveQuickEntry(Entry entry) {
     Copy(entry.password, true);
     entry.created = entry.modified = UnixNow();
-    if (vault_.IsOpen() && pending_ == Pending::None) {
-        const std::wstring name = entry.name;
-        const uint64_t id = entry.id;
-        vault_.entries.push_back(std::move(entry));
-        if (!SaveVault()) {
-            quick_.SetStatus(L"Couldn't save the vault file.", true);
-            return;
-        }
+    const std::wstring name = entry.name;
+    uint64_t id = entry.id;
+    // Saving again after a failure is the same entry, not another one.
+    const auto same = std::find_if(waiting_.begin(), waiting_.end(), [&entry](const Waiting& waiting) {
+        const Entry& e = waiting.entry;
+        return e.name == entry.name && e.url == entry.url && e.username == entry.username && e.password == entry.password;
+    });
+    if (same != waiting_.end()) {
+        id = same->entry.id;
+        entry.Wipe();
+    } else {
+        waiting_.push_back({std::move(entry)});
+    }
+    if (CanSave()) {
+        const bool saved = SaveWaiting();
         if (!vaultPanel_.IsEditing()) {
             vaultPanel_.Reload();
             vaultPanel_.SelectEntry(id);
         }
         lastActivity_ = GetTickCount64();
-        quick_.Saved(name);
+        if (saved) {
+            quick_.Saved(name);
+        } else {
+            quick_.SetStatus(L"Couldn't save the vault file. Save to try again.", true);
+        }
         return;
     }
-    // Locked: keep it until the vault opens, then add it.
-    if (pendingEntry_) pendingEntry_->Wipe();
-    pendingEntry_ = std::move(entry);
+    // Locked: they are added when the vault opens.
     HideQuick();
     Show(true);
-    password_.SetError(L"Unlock to save “" + pendingEntry_->name + L"”. Its password is already copied.");
+    if (vault_.IsOpen()) {
+        recovery_.SetError(L"“" + name + L"” is saved when you finish here. Its password is already copied.");
+        return;
+    }
+    const size_t others = waiting_.size() - 1;
+    password_.SetError(L"Unlock to save “" + name + L"”" + (others ? L" and " + std::to_wstring(others) + L" more" : L"") +
+                       L". Its password is already copied.");
+}
+
+bool MainWindow::SaveWaiting() {
+    for (Waiting& waiting : waiting_) {
+        if (waiting.added) continue;
+        vault_.entries.push_back(waiting.entry);
+        waiting.added = true;
+    }
+    return SaveVault();
+}
+
+bool MainWindow::HasUnsaved() {
+    if (waiting_.empty()) return false;
+    if (!CanSave() || !SaveWaiting()) return true;
+    vaultPanel_.Reload();
+    return false;
+}
+
+bool MainWindow::ConfirmExit() {
+    if (!HasUnsaved()) return true;
+    std::wstring names;
+    for (const Waiting& waiting : waiting_) names += (names.empty() ? L"“" : L", “") + waiting.entry.name + L"”";
+    const std::wstring title = waiting_.size() == 1 ? std::wstring(L"Exit and lose a password?")
+                                                    : L"Exit and lose " + std::to_wstring(waiting_.size()) + L" passwords?";
+    const std::wstring text =
+        L"Not in your vault yet: " + names + L".\n\n" +
+        (CanSave()         ? L"Obex couldn't write the vault file. Check that the disk isn't full and try again."
+         : vault_.IsOpen() ? L"To save what's missing, finish the recovery code screen first."
+                           : L"To save what's missing, unlock Obex first.");
+    if (Confirm(IsWindowVisible(window_) ? window_ : nullptr, title.c_str(), text.c_str(), L"Exit anyway", true)) return true;
+    if (window_) Show(true);
+    return false;
 }
 
 void MainWindow::RecoveryDone() {
@@ -676,6 +722,8 @@ void MainWindow::Lock() {
     vaultPanel_.Reset();
     vault_.Close();
     ++locks_;
+    // Those that couldn't be written go in again at the next unlock.
+    for (Waiting& waiting : waiting_) waiting.added = false;
     password_.SetMode(PasswordPanel::Mode::Unlock);
     password_.SetHello(HelloUsable());
     helloPrompted_ = false;
@@ -694,7 +742,17 @@ bool MainWindow::SaveVault() {
     return true;
 }
 
-void MainWindow::VaultSaved() { vaultPanel_.ClearError(); }
+void MainWindow::VaultSaved() {
+    vaultPanel_.ClearError();
+    for (auto waiting = waiting_.begin(); waiting != waiting_.end();) {
+        if (!waiting->added) {
+            ++waiting;
+            continue;
+        }
+        waiting->entry.Wipe();
+        waiting = waiting_.erase(waiting);
+    }
+}
 
 void MainWindow::VerifyMaster(Verify purpose, const wchar_t* heading, const wchar_t* message) {
     verify_ = purpose;
