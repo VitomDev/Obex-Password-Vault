@@ -11,10 +11,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
 
     // One instance per user session; a second launch shows the running one.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\ObexPasswordVault.SingleInstance");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (HWND running = FindWindowW(obex::kTrayWindowClass, nullptr); running && !startedAtSignIn) {
+    const DWORD mutexError = GetLastError();
+    // Access denied: the running one was started as administrator. Two at once
+    // would overwrite each other's vault.
+    const bool elevated = !mutex && mutexError == ERROR_ACCESS_DENIED;
+    if (mutexError == ERROR_ALREADY_EXISTS || elevated) {
+        if (startedAtSignIn) return 0;
+        bool shown = false;
+        if (HWND running = FindWindowW(obex::kTrayWindowClass, nullptr)) {
             AllowSetForegroundWindow(ASFW_ANY);
-            PostMessageW(running, obex::WM_APP_SHOW, 0, 0);
+            // Windows doesn't let this message reach an elevated window.
+            shown = PostMessageW(running, obex::WM_APP_SHOW, 0, 0) != FALSE;
+        }
+        if (elevated && !shown) {
+            MessageBoxW(nullptr, L"Obex is already open as administrator. Open it from its icon in the notification area.",
+                        L"Obex Password Vault", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
         }
         return 0;
     }
