@@ -13,8 +13,6 @@
 
 #include <ctime>
 #include <fstream>
-#include <set>
-#include <tuple>
 
 namespace obex {
 
@@ -755,12 +753,20 @@ void MainWindow::Import() {
         return;
     }
 
-    std::ifstream in(file, std::ios::binary);
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string bytes;
+    bool complete = false;
+    {
+        // Closed again right here, or the file couldn't be deleted below.
+        std::ifstream in(file, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        std::error_code error;
+        complete = in.is_open() && fs::file_size(file, error) == bytes.size() && !error;
+    }
     std::wstring text = FromUtf8(bytes);
     Wipe(bytes);
     std::vector<Entry> imported;
-    const bool ok = ImportBrowserCsv(text, imported);
+    int dropped = 0;
+    const bool ok = complete && ImportBrowserCsv(text, imported, &dropped);
     Wipe(text);
     const auto report = [this](const std::wstring& message, bool error) {
         if (screen_ == Screen::Settings) {
@@ -769,32 +775,17 @@ void MainWindow::Import() {
             MessageBoxW(window_, message.c_str(), L"Obex Password Vault", MB_OK | (error ? MB_ICONWARNING : MB_ICONINFORMATION));
         }
     };
+    if (!complete) {
+        report(L"Couldn't read that file.", true);
+        return;
+    }
     if (!ok) {
         report(L"That file doesn't look like a password export from Chrome or Edge.", true);
         return;
     }
 
-    std::set<std::tuple<std::wstring, std::wstring, std::wstring, std::wstring>> existing;
-    for (const Entry& e : vault_.entries) existing.insert({e.name, e.url, e.username, e.password});
     const size_t before = vault_.entries.size();
-    int added = 0, skipped = 0;
-    const int64_t now = UnixNow();
-    for (Entry& e : imported) {
-        if (!existing.insert({e.name, e.url, e.username, e.password}).second) {
-            ++skipped;
-            e.Wipe();
-            continue;
-        }
-        e.created = e.modified = now;
-        vault_.entries.push_back(std::move(e));
-        ++added;
-    }
-    // The dedup set held copies of every password: wipe them before freeing.
-    for (const auto& item : existing) {
-        auto& t = const_cast<std::tuple<std::wstring, std::wstring, std::wstring, std::wstring>&>(item);
-        Wipe(std::get<0>(t)); Wipe(std::get<1>(t)); Wipe(std::get<2>(t)); Wipe(std::get<3>(t));
-    }
-    existing.clear();
+    const auto [added, duplicates] = MergeEntries(vault_.entries, imported, UnixNow());
     // Saved even if all were there already: one of them may be an earlier
     // change that couldn't be written, and the CSV can be deleted below.
     if (!SaveVault()) {
@@ -806,15 +797,29 @@ void MainWindow::Import() {
     }
     vaultPanel_.Reload();
     std::wstring message = L"Imported " + std::to_wstring(added) + (added == 1 ? L" password" : L" passwords");
-    if (skipped) message += L" (" + std::to_wstring(skipped) + L" already in your vault)";
+    if (duplicates) message += L" (" + std::to_wstring(duplicates) + L" already in your vault)";
     message += L".";
+    if (dropped) {
+        // Something in the file isn't in the vault: don't offer to delete it.
+        message += L"\n\n" + std::to_wstring(dropped) +
+                   (dropped == 1 ? L" row was skipped: it has no username, password or note."
+                                 : L" rows were skipped: they have no username, password or note.") +
+                   L" Check the CSV file and delete it yourself when you're done: it has your passwords in plain text.";
+        MessageBoxW(window_, message.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
+        return;
+    }
     // The passwords are saved, so locking from here on doesn't matter.
     report(message, false);
     if (!window_) return;
-    if (Confirm(window_, L"Delete the CSV file?",
-                L"It still has your passwords in plain text, readable by anyone who opens it. Obex has them safe now.",
-                L"Delete file", true)) {
-        DeleteFileW(file);
+    if (!Confirm(window_, L"Delete the CSV file?",
+                 L"It still has your passwords in plain text, readable by anyone who opens it. Obex has them safe now.",
+                 L"Delete file", true)) {
+        return;
+    }
+    if (!DeleteFileW(file) && GetLastError() != ERROR_FILE_NOT_FOUND) {
+        const std::wstring failed = L"Couldn't delete the CSV file. It may be open in another app or be read-only.\n\n" + std::wstring(file) +
+                                    L"\n\nIt still has your passwords in plain text: delete it yourself.";
+        MessageBoxW(window_, failed.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
     }
 }
 

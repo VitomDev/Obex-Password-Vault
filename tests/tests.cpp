@@ -428,6 +428,37 @@ TEST(ChromeImportExport) {
     CHECK(again.size() == 2 && again[0].password == L"pa,ss" && again[0].url == L"https://github.com/login");
 }
 
+TEST(ImportKeepsEveryNote) {
+    const std::wstring csv = L"name,url,username,password,note\n"
+                             L"A,u,x,p,\n"
+                             L"A,u,x,p,PIN 9999\n"    // Only the note differs.
+                             L"A,u,x,p,PIN 9999\n"    // An exact duplicate.
+                             L"Card,,,,only a note\n"
+                             L"Bare,https://b.com,,,\n"  // Nothing to keep, but not blank.
+                             L",,,,\n";
+    std::vector<Entry> imported;
+    int dropped = -1;
+    CHECK(ImportBrowserCsv(csv, imported, &dropped));
+    CHECK(imported.size() == 4 && dropped == 1);
+    CHECK(imported[3].name == L"Card" && imported[3].notes == L"only a note");
+
+    std::vector<Entry> vault{{L"A", L"u", L"x", L"p", L"", 1, 1}, {L"Two", L"", L"", L"p", L"line 1\nline 2", 1, 1}};
+    imported.push_back({L"Two", L"", L"", L"p", L"line 1\r\nline 2", 0, 0});  // The same note.
+    const MergeResult result = MergeEntries(vault, imported, 77);
+    CHECK(result.added == 2 && result.duplicates == 3);
+    CHECK(imported.empty() && vault.size() == 4);
+    CHECK(vault[0].modified == 1);
+    CHECK(vault[2].notes == L"PIN 9999" && vault[2].password == L"p" && vault[2].modified == 77);
+    CHECK(vault[3].name == L"Card" && vault[3].created == 77);
+
+    // What Obex exports comes back as duplicates only.
+    std::vector<Entry> again;
+    CHECK(ImportBrowserCsv(ExportBrowserCsv(vault), again, &dropped));
+    CHECK(dropped == 0 && again.size() == 4);
+    const MergeResult second = MergeEntries(vault, again, 88);
+    CHECK(second.added == 0 && second.duplicates == 4 && vault.size() == 4);
+}
+
 TEST(GeneratorRules) {
     GeneratorOptions options;
     options.length = 4;
