@@ -105,6 +105,7 @@ private:
     Pending pending_ = Pending::None;
     Verify verify_ = Verify::None;
     std::wstring pendingCode_;
+    bool codeCanceled_ = false;  // Locking discarded a new recovery code
     bool shownOnce_ = false;
     bool hiddenOnce_ = false;
 

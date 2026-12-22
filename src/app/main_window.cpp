@@ -498,6 +498,16 @@ void MainWindow::AfterUnlock() {
     ShowScreen(Screen::Vault);
     if (added) vaultPanel_.SelectEntry(added);
     if (!saved) vaultPanel_.SetError(L"Couldn't save the vault file. Obex will try again with the next change.");
+    if (codeCanceled_) {
+        codeCanceled_ = false;
+        // Last: Obex can lock or exit while this is open.
+        MessageBoxW(window_,
+                    L"The new recovery code wasn't activated: Obex locked before you confirmed it.\n\n"
+                    L"If you printed, saved or wrote down that code, throw it away: it doesn't open your vault. "
+                    L"Your previous recovery code still works.\n\n"
+                    L"To get a new one, go to Settings > New recovery code.",
+                    L"Obex Password Vault", MB_OK | MB_ICONWARNING);
+    }
 }
 
 void MainWindow::ShowQuick() {
@@ -585,7 +595,19 @@ bool MainWindow::HasUnsaved() {
 }
 
 bool MainWindow::ConfirmExit() {
-    if (!HasUnsaved()) return true;
+    if (!HasUnsaved()) {
+        // Only the screen says that a code already printed isn't valid yet.
+        if (pending_ == Pending::None) return true;
+        if (Confirm(IsWindowVisible(window_) ? window_ : nullptr, L"Exit without confirming the recovery code?",
+                    pending_ == Pending::Create ? L"Your new vault isn't saved until you confirm the code on the screen."
+                                                : L"The new code doesn't work until you confirm it on the screen. If you exit now, throw it away: "
+                                                  L"your previous recovery code and master password still work.",
+                    L"Exit anyway", true)) {
+            return true;
+        }
+        if (window_) Show(true);
+        return false;
+    }
     std::wstring names;
     for (const Waiting& waiting : waiting_) names += (names.empty() ? L"“" : L", “") + waiting.entry.name + L"”";
     const std::wstring title = waiting_.size() == 1 ? std::wstring(L"Exit and lose a password?")
@@ -610,6 +632,7 @@ void MainWindow::RecoveryDone() {
         return;
     }
     VaultSaved();
+    codeCanceled_ = false;  // The code just confirmed replaces every other one.
     pending_ = Pending::None;
     Wipe(pendingCode_);
     pendingCode_.clear();
@@ -716,6 +739,7 @@ void MainWindow::Lock() {
         Wipe(pendingCode_);
         pendingCode_.clear();
         recovery_.Clear();
+        codeCanceled_ = true;
     }
     verify_ = Verify::None;
     ClearClipboard();
