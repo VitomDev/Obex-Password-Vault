@@ -82,6 +82,7 @@ private:
     void Export();
     void Backup();
     bool SaveVault();
+    void VaultSaved();
     void Copy(const std::wstring& text, bool secret);
     void ClearClipboard();
     void SaveSettings();

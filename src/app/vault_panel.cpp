@@ -125,6 +125,7 @@ void VaultPanel::CreateControls() {
 void VaultPanel::SetEntries(std::vector<Entry>* entries) {
     entries_ = entries;
     selected_ = 0;
+    error_.clear();
     SetEditing(false);
     SetText(kSearch, L"");
     Reload();
@@ -133,6 +134,7 @@ void VaultPanel::SetEntries(std::vector<Entry>* entries) {
 void VaultPanel::Reset() {
     entries_ = nullptr;
     selected_ = 0;
+    error_.clear();
     editing_ = false;
     isNew_ = false;
     for (int id : {kSearch, kName, kUrl, kUser, kPassword, kNotes}) WipeText(id);
@@ -154,6 +156,7 @@ void VaultPanel::Reload() {
 void VaultPanel::SelectEntry(uint64_t id) {
     if (!entries_ || editing_) return;
     SetText(kSearch, L"");
+    if (selected_ != id) error_.clear();  // It was about the entry shown before.
     selected_ = id;
     Filter();
 }

@@ -444,6 +444,7 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
                 password_.SetError(L"Couldn't save the vault file. Nothing has changed.");
                 break;
             }
+            VaultSaved();
             password_.Clear();
             ShowScreen(Screen::Settings);
             MasterEntered();
@@ -564,6 +565,7 @@ void MainWindow::RecoveryDone() {
         recovery_.SetError(L"Couldn't save the vault, so this code doesn't work yet. Try again.");
         return;
     }
+    VaultSaved();
     pending_ = Pending::None;
     Wipe(pendingCode_);
     pendingCode_.clear();
@@ -688,7 +690,13 @@ void MainWindow::Lock() {
 
 // --- Vault actions -------------------------------------------------------------
 
-bool MainWindow::SaveVault() { return vault_.Save(BackupDirectory(), kBackups); }
+bool MainWindow::SaveVault() {
+    if (!vault_.Save(BackupDirectory(), kBackups)) return false;
+    VaultSaved();
+    return true;
+}
+
+void MainWindow::VaultSaved() { vaultPanel_.ClearError(); }
 
 void MainWindow::VerifyMaster(Verify purpose, const wchar_t* heading, const wchar_t* message) {
     verify_ = purpose;

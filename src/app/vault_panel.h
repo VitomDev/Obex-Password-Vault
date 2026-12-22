@@ -27,6 +27,8 @@ public:
     void SelectEntry(uint64_t id);
     // Shown under the selected entry until another one is selected.
     void SetError(std::wstring error);
+    // After any save that worked: whatever failed before is in the file now.
+    void ClearError() { error_.clear(); }
     bool IsEditing() const { return editing_; }
 
     void OnDefault() override;
