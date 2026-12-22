@@ -66,6 +66,7 @@ private:
     void SaveQuickEntry(const Entry& entry);
     bool SaveWaiting();
     void SetNotice(DWORD notice, bool set);
+    void CheckNotices();
     void StoreNotices();
     // A new recovery code on screen isn't in vault_ until it's confirmed, so
     // saving is safe; a vault being created or recovered isn't.
@@ -111,7 +112,7 @@ private:
     Pending pending_ = Pending::None;
     Verify verify_ = Verify::None;
     std::wstring pendingCode_;
-    DWORD notices_ = 0;  // What to tell at the next unlock (settings.h)
+    Notices notices_;  // What to tell at the next unlock (settings.h)
     bool shownOnce_ = false;
     bool hiddenOnce_ = false;
 

@@ -105,6 +105,14 @@ private:
     Wrap recovery_;
 };
 
+// Tells whether a vault file changed, from its unencrypted parts. Not secret.
+struct VaultMarks {
+    Bytes recovery;  // Of the block for the recovery code; a new code changes it
+    Bytes file;      // Of the whole file; every save changes it
+};
+// Both empty if the file can't be read or isn't a vault.
+VaultMarks ReadVaultMarks(const std::filesystem::path& path);
+
 // Serialization of the entries, exposed for the tests.
 Bytes SerializeEntries(const std::vector<Entry>& entries);
 bool ParseEntries(std::span<const uint8_t> data, std::vector<Entry>& entries);

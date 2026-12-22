@@ -396,6 +396,7 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
         case Mode::Create: {
             std::wstring newCode = NewRecoveryCode();
             vault_.Create(VaultPath(), password, newCode);
+            notices_ = {};  // They were about another vault.
             pending_ = Pending::Create;
             recovery_.ShowCode(newCode);
             Wipe(newCode);
@@ -407,6 +408,7 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
             const Vault::Result result = vault_.Open(VaultPath(), password);
             if (result == Vault::Result::Ok) {
                 password_.Clear();
+                CheckNotices();
                 MasterEntered();
                 AfterUnlock();
             } else if (result == Vault::Result::WrongSecret) {
@@ -421,6 +423,7 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
         case Mode::Recover: {
             const Vault::Result result = vault_.OpenWithRecoveryCode(VaultPath(), code);
             if (result == Vault::Result::Ok) {
+                CheckNotices();
                 vault_.SetMaster(password);
                 std::wstring newCode = NewRecoveryCode();
                 vault_.SetRecoveryCode(newCode);
@@ -431,9 +434,10 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
                 password_.Clear();
                 ShowScreen(Screen::Recovery);
             } else if (result == Vault::Result::WrongSecret) {
-                password_.SetError(notices_ & kNoticeCode
-                                       ? L"That code doesn't open this vault. If it's the last one, use the one before."
-                                       : L"That recovery code doesn't open this vault.");
+                const bool unconfirmed = (notices_.flags & kNoticeCode) &&
+                                         MatchNotice(notices_.code, ReadVaultMarks(VaultPath()).recovery) != NoticeMatch::Other;
+                password_.SetError(unconfirmed ? L"That code doesn't open this vault. If you have another sheet, try its code."
+                                               : L"That recovery code doesn't open this vault.");
             } else {
                 password_.SetError(L"The vault file is missing or damaged.");
             }
@@ -505,12 +509,21 @@ void MainWindow::AfterUnlock() {
     if (added) vaultPanel_.SelectEntry(added);
     if (!saved) vaultPanel_.SetError(L"Couldn't save the vault file. Obex will try again with the next change.");
     std::wstring notice;
-    if (notices_ & kNoticeLost) {
+    if (notices_.flags & kNoticeLost) {
         notice = L"Some passwords or changes were lost: they couldn't be saved before Obex locked or closed. "
                  L"Check the last ones you added or edited.";
     }
-    if (notices_ & kNoticeCode) {
+    if (notices_.flags & kNoticeCode) {
         if (!notice.empty()) notice += L"\n\n";
+    }
+    if ((notices_.flags & kNoticeCode) && notices_.code.empty()) {
+        // It may have been confirmed: never say which sheet to throw away.
+        notice += L"Obex showed you a new recovery code and can't tell whether it was activated. "
+                  L"If you have more than one emergency sheet, keep them all until you know which one works.\n\n"
+                  L"To check, lock Obex, choose \"Forgot your master password?\" and try the code of each sheet with a new master password. "
+                  L"The one that works takes you to a new recovery code; until you confirm it, nothing changes.\n\n"
+                  L"Or get a new code in Settings > New recovery code. Once you confirm it, only that one works.";
+    } else if (notices_.flags & kNoticeCode) {
         notice += L"Your last new recovery code wasn't activated: Obex locked or closed before you confirmed it.\n\n"
                   L"If you printed, saved or wrote down that code, throw it away: it doesn't open your vault. "
                   L"Your previous recovery code still works.\n\n"
@@ -608,13 +621,34 @@ bool MainWindow::HasUnsaved() {
 }
 
 void MainWindow::SetNotice(DWORD notice, bool set) {
-    notices_ = set ? notices_ | notice : notices_ & ~notice;
+    const VaultMarks now = set ? ReadVaultMarks(VaultPath()) : VaultMarks{};
+    if (notice & kNoticeCode) notices_.code = now.recovery;
+    if (notice & kNoticeLost) notices_.lost = now.file;
+    notices_.flags = set ? notices_.flags | notice : notices_.flags & ~notice;
     StoreNotices();
+}
+
+void MainWindow::CheckNotices() {
+    // Right after opening the vault, before anything changes the file.
+    if (!notices_.flags) return;
+    const VaultMarks now = ReadVaultMarks(VaultPath());
+    DWORD old = 0;
+    if (notices_.flags & kNoticeCode) {
+        const NoticeMatch match = MatchNotice(notices_.code, now.recovery);
+        if (match == NoticeMatch::Other) old |= kNoticeCode;  // It was confirmed, or it's another vault.
+        if (match == NoticeMatch::Unknown) notices_.code.clear();
+    }
+    if ((notices_.flags & kNoticeLost) && MatchNotice(notices_.lost, now.file) == NoticeMatch::Other) old |= kNoticeLost;
+    if (old) SetNotice(old, false);
 }
 
 void MainWindow::StoreNotices() {
     // Quick passwords still waiting are lost if Obex is ended by force.
-    const DWORD stored = notices_ | (waiting_.empty() ? 0 : kNoticeLost);
+    Notices stored = notices_;
+    if (!waiting_.empty()) {
+        stored.flags |= kNoticeLost;
+        stored.lost = ReadVaultMarks(VaultPath()).file;
+    }
     if (LoadNotices() != stored) SaveNotices(stored);
 }
 
@@ -721,6 +755,7 @@ void MainWindow::StartHelloUnlock() {
             auto key = UnwrapHelloKey(*helloState_, *signature);
             if (key && vault_.OpenWithKey(VaultPath(), *key) == Vault::Result::Ok) {
                 Wipe(key->data(), key->size());
+                CheckNotices();
                 AfterUnlock();
                 return;
             }

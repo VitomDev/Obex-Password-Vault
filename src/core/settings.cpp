@@ -1,10 +1,13 @@
 #include "core/settings.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace obex {
 
 namespace {
+
+constexpr size_t kNoticeMark = 32;  // SHA-256
 
 bool ReadDword(HKEY key, const wchar_t* name, DWORD& value) {
     DWORD size = sizeof(value);
@@ -25,19 +28,45 @@ const wchar_t* SettingsKey() {
     return key.c_str();
 }
 
-DWORD LoadNotices(const wchar_t* keyPath) {
-    DWORD notices = 0;
-    DWORD size = sizeof(notices);
-    if (RegGetValueW(HKEY_CURRENT_USER, keyPath, L"Notices", RRF_RT_REG_DWORD, nullptr, &notices, &size) != ERROR_SUCCESS) return 0;
-    return notices & (kNoticeCode | kNoticeLost);
+// One value for everything, so that a flag never goes with an older mark:
+// flags, then both marks. All zeros is no mark.
+Notices LoadNotices(const wchar_t* keyPath) {
+    Notices notices;
+    uint8_t data[4 + 2 * kNoticeMark]{};
+    DWORD size = sizeof(data);
+    DWORD type = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, keyPath, L"Notices", RRF_RT_ANY, &type, data, &size) != ERROR_SUCCESS) return notices;
+    if ((type != REG_BINARY && type != REG_DWORD) || size < 4) return notices;
+    std::memcpy(&notices.flags, data, 4);
+    notices.flags &= kNoticeCode | kNoticeLost;
+    if (size != sizeof(data)) return notices;
+    const auto mark = [&data](size_t at) {
+        Bytes bytes(data + at, data + at + kNoticeMark);
+        if (std::all_of(bytes.begin(), bytes.end(), [](uint8_t b) { return b == 0; })) bytes.clear();
+        return bytes;
+    };
+    if (notices.flags & kNoticeCode) notices.code = mark(4);
+    if (notices.flags & kNoticeLost) notices.lost = mark(4 + kNoticeMark);
+    return notices;
 }
 
-bool SaveNotices(DWORD notices, const wchar_t* keyPath) {
+bool SaveNotices(const Notices& notices, const wchar_t* keyPath) {
+    uint8_t data[4 + 2 * kNoticeMark]{};
+    std::memcpy(data, &notices.flags, 4);
+    if (notices.code.size() == kNoticeMark) std::copy(notices.code.begin(), notices.code.end(), data + 4);
+    if (notices.lost.size() == kNoticeMark) std::copy(notices.lost.begin(), notices.lost.end(), data + 4 + kNoticeMark);
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, keyPath, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) return false;
-    const bool saved = WriteDword(key, L"Notices", notices);
+    const bool saved = RegSetValueExW(key, L"Notices", 0, REG_BINARY, data, sizeof(data)) == ERROR_SUCCESS;
+    // Windows writes the registry seconds later; a power cut would lose this.
+    if (saved) RegFlushKey(key);
     RegCloseKey(key);
     return saved;
+}
+
+NoticeMatch MatchNotice(const Bytes& kept, const Bytes& now) {
+    if (kept.empty() || now.empty()) return NoticeMatch::Unknown;
+    return kept == now ? NoticeMatch::Same : NoticeMatch::Other;
 }
 
 Settings Settings::Load(const wchar_t* keyPath) {

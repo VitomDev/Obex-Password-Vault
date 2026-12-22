@@ -276,6 +276,14 @@ Vault::Result Vault::Load(const fs::path& path, std::wstring_view secret, bool r
     return Result::Ok;
 }
 
+VaultMarks ReadVaultMarks(const fs::path& path) {
+    constexpr size_t kWrap = 4 + 16 + kNonceSize + 48;
+    std::ifstream file(path, std::ios::binary);
+    const Bytes data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (data.size() < 8 + 2 * kWrap || std::memcmp(data.data(), kMagic, 4) != 0) return {};
+    return {Hash(HashAlgorithm::Sha256, std::span(data).subspan(8 + kWrap, kWrap)), Hash(HashAlgorithm::Sha256, data)};
+}
+
 void Vault::Close() {
     for (Entry& e : entries) e.Wipe();
     entries.clear();

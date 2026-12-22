@@ -736,14 +736,63 @@ TEST(HeldFileDeletesOnlyWhatItRead) {
 TEST(NoticesSurviveARestart) {
     const wchar_t* key = L"Software\\Obex Password Vault Tests";
     RegDeleteTreeW(HKEY_CURRENT_USER, key);
-    CHECK(LoadNotices(key) == 0);
-    CHECK(SaveNotices(kNoticeCode | kNoticeLost, key));
-    CHECK(LoadNotices(key) == (kNoticeCode | kNoticeLost));
+    CHECK(LoadNotices(key) == Notices{});
+    const Notices both{kNoticeCode | kNoticeLost, Bytes(32, 7), Bytes(32, 9)};
+    CHECK(SaveNotices(both, key));
+    CHECK(LoadNotices(key) == both);
     CHECK(Settings().Save(key));  // Saving the settings keeps them.
-    CHECK(LoadNotices(key) == (kNoticeCode | kNoticeLost));
-    CHECK(SaveNotices(0, key));
-    CHECK(LoadNotices(key) == 0);
+    CHECK(LoadNotices(key) == both);
+    const Notices unmarked{kNoticeCode, {}, {}};
+    CHECK(SaveNotices(unmarked, key));
+    CHECK(LoadNotices(key) == unmarked);
+    // A flag whose marks are missing or cut short keeps the flag only.
+    const auto raw = [key](DWORD type, const Bytes& data) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Notices", type, data.data(), static_cast<DWORD>(data.size()));
+        return LoadNotices(key);
+    };
+    CHECK(raw(REG_DWORD, {1, 0, 0, 0}) == unmarked);
+    CHECK(raw(REG_BINARY, {1, 0, 0, 0, 5, 5, 5}) == unmarked);
+    CHECK(raw(REG_BINARY, {1}) == Notices{});
+    CHECK(raw(REG_BINARY, Bytes(500, 1)) == Notices{});
+    CHECK(SaveNotices({}, key));
+    CHECK(LoadNotices(key) == Notices{});
     RegDeleteTreeW(HKEY_CURRENT_USER, key);
+}
+
+TEST(NoticesBelongToOneVault) {
+    const fs::path dir = ScratchDir();
+    const fs::path path = dir / L"vault.obex";
+    CHECK(ReadVaultMarks(path).file.empty() && ReadVaultMarks(path).recovery.empty());
+    CHECK(WriteFileFlushed(path, std::string_view("not a vault")));
+    CHECK(ReadVaultMarks(path).file.empty());
+
+    Vault vault;
+    vault.Create(path, L"master password", NewRecoveryCode());
+    CHECK(vault.Save());
+    const VaultMarks shown = ReadVaultMarks(path);
+    CHECK(shown.recovery.size() == 32 && shown.file.size() == 32);
+    fs::copy_file(path, dir / L"backup.obex");
+
+    // Saving or changing the master password doesn't activate a code.
+    vault.entries.push_back({L"A", L"", L"", L"p", L"", 1, 1});
+    CHECK(vault.Save() && vault.ChangeMaster(L"another password"));
+    VaultMarks now = ReadVaultMarks(path);
+    CHECK(MatchNotice(shown.recovery, now.recovery) == NoticeMatch::Same);
+    CHECK(MatchNotice(shown.file, now.file) == NoticeMatch::Other);
+
+    // The flag stayed on after confirming the code: it's no longer about this vault.
+    CHECK(vault.ChangeRecoveryCode(NewRecoveryCode()));
+    now = ReadVaultMarks(path);
+    CHECK(MatchNotice(shown.recovery, now.recovery) == NoticeMatch::Other);
+    // An older copy put back isn't the file that lost something either.
+    CHECK(MatchNotice(now.file, ReadVaultMarks(dir / L"backup.obex").file) == NoticeMatch::Other);
+
+    Vault other;
+    other.Create(dir / L"other.obex", L"master password", NewRecoveryCode());
+    CHECK(other.Save());
+    CHECK(MatchNotice(now.recovery, ReadVaultMarks(dir / L"other.obex").recovery) == NoticeMatch::Other);
+    CHECK(MatchNotice({}, now.recovery) == NoticeMatch::Unknown);
+    CHECK(MatchNotice(shown.recovery, {}) == NoticeMatch::Unknown);
 }
 
 TEST(GeneratorRules) {
