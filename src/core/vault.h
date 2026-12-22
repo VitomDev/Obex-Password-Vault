@@ -79,6 +79,9 @@ public:
     std::vector<Entry> entries;
 
     static constexpr uint32_t kIterations = 600000;
+    // Files asking for more are damaged: they would freeze Obex for minutes or
+    // hours. Every version so far writes kIterations.
+    static constexpr uint32_t kMaxIterations = 20000000;
 
 private:
     struct Wrap {

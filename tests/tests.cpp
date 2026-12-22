@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -312,6 +313,23 @@ TEST(FlushedFileWrites) {
     CloseHandle(lock);
     CHECK(!written);
     CHECK(ReadAll(path) == Ascii("locked"));
+}
+
+TEST(VaultRejectsHugeIterations) {
+    const fs::path path = ScratchDir() / L"vault.obex";
+    const size_t wrapSize = 4 + 16 + kNonceSize + 48;
+    for (const size_t at : {size_t{8}, 8 + wrapSize}) {  // Master and recovery wrap.
+        for (const uint32_t iterations : {0u, Vault::kMaxIterations + 1, 0xFFFFFFFFu}) {
+            Bytes file(std::begin(kVault103), std::end(kVault103));
+            uint32_t written = 0;
+            std::memcpy(&written, file.data() + at, 4);
+            CHECK(written == Vault::kIterations);
+            std::memcpy(file.data() + at, &iterations, 4);
+            CHECK(WriteFileFlushed(path, file));
+            Vault vault;
+            CHECK(vault.Open(path, L"fixture master 103") == Vault::Result::Damaged);
+        }
+    }
 }
 
 TEST(BackupsKeepOnePerDay) {

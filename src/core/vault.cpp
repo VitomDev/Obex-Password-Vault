@@ -213,7 +213,10 @@ Vault::Result Vault::Load(const fs::path& path, std::wstring_view secret, bool r
     std::array<uint8_t, kNonceSize> nonce{};
     r.Raw(nonce.data(), nonce.size());
     const uint32_t size = r.U32();
-    if (!r.ok || data.size() - r.at != size || wraps[0].iterations == 0 || wraps[1].iterations == 0) return Result::Damaged;
+    if (!r.ok || data.size() - r.at != size) return Result::Damaged;
+    for (const Wrap& wrap : wraps) {
+        if (wrap.iterations == 0 || wrap.iterations > kMaxIterations) return Result::Damaged;
+    }
 
     Key vaultKey{};
     if (key) {
