@@ -52,6 +52,11 @@ void HeldFile::Close() {
     hash_.clear();
 }
 
+bool HeldFile::HasOtherNames() const {
+    BY_HANDLE_FILE_INFORMATION info{};
+    return file_ && GetFileInformationByHandle(file_, &info) && info.nNumberOfLinks > 1;
+}
+
 std::optional<std::string> HeldFile::Read(size_t limit) {
     hash_.clear();
     LARGE_INTEGER size{};
@@ -86,6 +91,8 @@ HeldFile::Deleted HeldFile::Delete() {
     auto now = Read(static_cast<size_t>(size.QuadPart));
     if (now) Wipe(*now);
     if (!now || hash_ != before) return Deleted::Changed;
+    // Last, because holding the file doesn't prevent new links.
+    if (HasOtherNames()) return Deleted::OtherNames;
     FILE_DISPOSITION_INFO disposition{TRUE};
     if (!SetFileInformationByHandle(file_, FileDispositionInfo, &disposition, sizeof(disposition))) return Deleted::Failed;
     Close();

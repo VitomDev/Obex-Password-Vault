@@ -28,10 +28,13 @@ public:
     bool Open(const std::filesystem::path& path);
     void Close();
     bool IsHeld() const { return held_; }
+    // True if the same file has another name (a hard link), which would keep the
+    // data after deleting this one.
+    bool HasOtherNames() const;
     // All of it, or nothing if it's bigger than `limit` or changes meanwhile.
     std::optional<std::string> Read(size_t limit);
-    // Deletes it, only if it's held and still what Read() returned.
-    enum class Deleted { Yes, Changed, Failed };
+    // Deletes it, only if it's held, still what Read() returned and has no other name.
+    enum class Deleted { Yes, Changed, OtherNames, Failed };
     Deleted Delete();
 
 private:

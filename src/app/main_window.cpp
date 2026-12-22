@@ -961,6 +961,9 @@ void MainWindow::Import() {
                   L"Check that password in your vault.";
     }
     if (!verified) doubts += L"\n\nObex couldn't check that all of them are in the saved vault file.";
+    if (csv.HasOtherNames()) {
+        doubts += L"\n\nAnother copy of it exists: the same file has a second name, maybe in another folder. Both have your passwords.";
+    }
     if (!csv.IsHeld()) doubts += L"\n\nAnother app has the file open, or it can't be changed there.";
     if (!doubts.empty()) {
         message += L"\n\nObex didn't delete the CSV file:" + doubts +
@@ -981,6 +984,8 @@ void MainWindow::Import() {
     const std::wstring failed =
         (deleted == HeldFile::Deleted::Changed
              ? L"The CSV file changed after Obex read it, so it wasn't deleted. Import it again to get what's new.\n\n"
+         : deleted == HeldFile::Deleted::OtherNames
+             ? L"Another copy of the CSV file exists: the same file has a second name, maybe in another folder. Nothing was deleted.\n\n"
              : L"Couldn't delete the CSV file. It may be read-only.\n\n") +
         std::wstring(file) + L"\n\nIt still has your passwords in plain text: delete it yourself when you don't need it.";
     MessageBoxW(window_, failed.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);

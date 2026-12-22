@@ -693,6 +693,22 @@ TEST(HeldFileDeletesOnlyWhatItRead) {
         CHECK(file.Delete() == HeldFile::Deleted::Yes);
         CHECK(!fs::exists(path));
     }
+    // Deleting one of its two names would leave the data in the other.
+    const fs::path other = dir / L"other.csv";
+    CHECK(WriteFileFlushed(path, std::string_view("content")));
+    {
+        HeldFile file;
+        CHECK(file.Open(path) && file.Read(7) && !file.HasOtherNames());
+        CHECK(CreateHardLinkW(other.c_str(), path.c_str(), nullptr));  // Made while it's held.
+        CHECK(file.HasOtherNames());
+        CHECK(file.Delete() == HeldFile::Deleted::OtherNames);
+    }
+    CHECK(fs::exists(path) && fs::exists(other));
+    CHECK(DeleteFileW(other.c_str()));
+    {
+        HeldFile file;
+        CHECK(file.Open(path) && file.Read(7) && file.Delete() == HeldFile::Deleted::Yes);
+    }
     // Another app is writing to it: it can be read, never deleted.
     CHECK(WriteFileFlushed(path, std::string_view("content")));
     HANDLE writer = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
