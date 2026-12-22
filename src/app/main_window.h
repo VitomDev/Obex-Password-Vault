@@ -48,6 +48,10 @@ public:
     bool HasUnsaved();
     // Asks before an exit that would lose something. True to go on.
     bool ConfirmExit();
+    // Why Windows shouldn't shut down yet, or null.
+    const wchar_t* ShutdownBlocker();
+    // It shuts down anyway: leaves a note of what is lost for the next unlock.
+    void ShuttingDown();
     bool PreTranslate(MSG& message);
     HWND window() const { return window_; }
 
@@ -61,6 +65,8 @@ private:
     void HideQuick();
     void SaveQuickEntry(const Entry& entry);
     bool SaveWaiting();
+    void SetNotice(DWORD notice, bool set);
+    void StoreNotices();
     // A new recovery code on screen isn't in vault_ until it's confirmed, so
     // saving is safe; a vault being created or recovered isn't.
     bool CanSave() const { return vault_.IsOpen() && (pending_ == Pending::None || pending_ == Pending::NewCode); }
@@ -105,9 +111,7 @@ private:
     Pending pending_ = Pending::None;
     Verify verify_ = Verify::None;
     std::wstring pendingCode_;
-    // What locking discarded, told at the next unlock.
-    bool codeCanceled_ = false;
-    size_t editsLost_ = 0;
+    DWORD notices_ = 0;  // What to tell at the next unlock (settings.h)
     bool shownOnce_ = false;
     bool hiddenOnce_ = false;
 

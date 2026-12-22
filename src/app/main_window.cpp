@@ -148,6 +148,7 @@ bool MainWindow::Create(HINSTANCE instance, Settings* settings) {
     ApplyWindowStyle(window_, style_.theme);
 
     helloState_ = LoadHelloState(HelloPath());
+    notices_ = LoadNotices();
     password_.SetMode(fs::exists(VaultPath()) ? PasswordPanel::Mode::Unlock : PasswordPanel::Mode::Create);
     ShowScreen(Screen::Password);
     SetTimer(window_, kAutoLockTimer, 10000, nullptr);
@@ -178,6 +179,7 @@ void MainWindow::Destroy() {
     quick_.Clear();
     for (Waiting& waiting : waiting_) waiting.entry.Wipe();
     waiting_.clear();
+    StoreNotices();  // The user already said yes to losing them, or ShuttingDown() took note.
     if (quickWindow_) DestroyWindow(quickWindow_);
     quickWindow_ = nullptr;
     if (window_) DestroyWindow(window_);
@@ -423,12 +425,15 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
                 std::wstring newCode = NewRecoveryCode();
                 vault_.SetRecoveryCode(newCode);
                 pending_ = Pending::Recover;
+                SetNotice(kNoticeCode, true);
                 recovery_.ShowCode(newCode);
                 Wipe(newCode);
                 password_.Clear();
                 ShowScreen(Screen::Recovery);
             } else if (result == Vault::Result::WrongSecret) {
-                password_.SetError(L"That recovery code doesn't open this vault.");
+                password_.SetError(notices_ & kNoticeCode
+                                       ? L"That code doesn't open this vault. If it's the last one, use the one before."
+                                       : L"That recovery code doesn't open this vault.");
             } else {
                 password_.SetError(L"The vault file is missing or damaged.");
             }
@@ -461,6 +466,7 @@ void MainWindow::Submit(PasswordPanel::Mode mode, const std::wstring& code, cons
             if (purpose == Verify::NewCode) {
                 pendingCode_ = NewRecoveryCode();
                 pending_ = Pending::NewCode;
+                SetNotice(kNoticeCode, true);
                 recovery_.ShowCode(pendingCode_);
                 ShowScreen(Screen::Recovery);
             } else {
@@ -499,20 +505,18 @@ void MainWindow::AfterUnlock() {
     if (added) vaultPanel_.SelectEntry(added);
     if (!saved) vaultPanel_.SetError(L"Couldn't save the vault file. Obex will try again with the next change.");
     std::wstring notice;
-    if (editsLost_) {
-        notice = (editsLost_ == 1 ? std::wstring(L"The changes to a password were")
-                                  : L"The changes to " + std::to_wstring(editsLost_) + L" passwords were") +
-                 L" lost: the vault file couldn't be written before Obex locked. Check the last ones you edited.";
-        editsLost_ = 0;
+    if (notices_ & kNoticeLost) {
+        notice = L"Some passwords or changes were lost: they couldn't be saved before Obex locked or closed. "
+                 L"Check the last ones you added or edited.";
     }
-    if (codeCanceled_) {
-        codeCanceled_ = false;
+    if (notices_ & kNoticeCode) {
         if (!notice.empty()) notice += L"\n\n";
-        notice += L"The new recovery code wasn't activated: Obex locked before you confirmed it.\n\n"
+        notice += L"Your last new recovery code wasn't activated: Obex locked or closed before you confirmed it.\n\n"
                   L"If you printed, saved or wrote down that code, throw it away: it doesn't open your vault. "
                   L"Your previous recovery code still works.\n\n"
                   L"To get a new one, go to Settings > New recovery code.";
     }
+    SetNotice(kNoticeLost | kNoticeCode, false);
     // Last: Obex can lock or exit while this is open.
     if (!notice.empty()) MessageBoxW(window_, notice.c_str(), L"Obex Password Vault", MB_OK | MB_ICONWARNING);
 }
@@ -560,6 +564,7 @@ void MainWindow::SaveQuickEntry(const Entry& entry) {
         added = entry;
         added.created = added.modified = UnixNow();
     }
+    StoreNotices();
     if (CanSave()) {
         const bool saved = SaveWaiting();
         if (!vaultPanel_.IsEditing()) {
@@ -600,6 +605,27 @@ bool MainWindow::HasUnsaved() {
     if (!CanSave() || !SaveWaiting()) return true;
     vaultPanel_.Reload();
     return false;
+}
+
+void MainWindow::SetNotice(DWORD notice, bool set) {
+    notices_ = set ? notices_ | notice : notices_ & ~notice;
+    StoreNotices();
+}
+
+void MainWindow::StoreNotices() {
+    // Quick passwords still waiting are lost if Obex is ended by force.
+    const DWORD stored = notices_ | (waiting_.empty() ? 0 : kNoticeLost);
+    if (LoadNotices() != stored) SaveNotices(stored);
+}
+
+const wchar_t* MainWindow::ShutdownBlocker() {
+    if (HasUnsaved()) return L"Some changes aren't in your vault file yet. Open Obex to save them.";
+    if (pending_ != Pending::None) return L"The recovery code on the screen isn't confirmed yet. Open Obex to finish.";
+    return nullptr;
+}
+
+void MainWindow::ShuttingDown() {
+    if (HasUnsaved()) SetNotice(kNoticeLost, true);
 }
 
 bool MainWindow::ConfirmExit() {
@@ -650,7 +676,7 @@ void MainWindow::RecoveryDone() {
         return;
     }
     VaultSaved();
-    codeCanceled_ = false;  // The code just confirmed replaces every other one.
+    SetNotice(kNoticeCode, false);
     pending_ = Pending::None;
     Wipe(pendingCode_);
     pendingCode_.clear();
@@ -753,13 +779,12 @@ void MainWindow::Lock() {
     // A vault being created or recovered isn't saved yet; it can't lock.
     if (pending_ == Pending::Create || pending_ == Pending::Recover) return;
     // One last try to save; it locks anyway.
-    if (HasUnsaved()) editsLost_ = vaultPanel_.unsaved().size();
+    if (HasUnsaved() && !vaultPanel_.unsaved().empty()) SetNotice(kNoticeLost, true);
     if (pending_ == Pending::NewCode) {
         pending_ = Pending::None;
         Wipe(pendingCode_);
         pendingCode_.clear();
         recovery_.Clear();
-        codeCanceled_ = true;
     }
     verify_ = Verify::None;
     ClearClipboard();
@@ -796,6 +821,7 @@ void MainWindow::VaultSaved() {
         waiting->entry.Wipe();
         waiting = waiting_.erase(waiting);
     }
+    StoreNotices();
 }
 
 void MainWindow::VerifyMaster(Verify purpose, const wchar_t* heading, const wchar_t* message) {

@@ -172,14 +172,19 @@ LRESULT TrayApp::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_CLOSE:  // Sent by the installer before upgrading or uninstalling.
             AskAndExit();
             return 0;
-        case WM_QUERYENDSESSION:
+        case WM_QUERYENDSESSION: {
             // Windows shows this and lets the user go back or shut down anyway.
-            if (!main_.HasUnsaved()) return TRUE;
-            ShutdownBlockReasonCreate(window_, L"Some changes aren't in your vault file yet. Open Obex to save them.");
+            const wchar_t* reason = main_.ShutdownBlocker();
+            if (!reason) return TRUE;
+            ShutdownBlockReasonCreate(window_, reason);
             return FALSE;
+        }
         case WM_ENDSESSION:
             ShutdownBlockReasonDestroy(window_);
-            if (wParam) Exit();
+            if (wParam && !exiting_) {
+                main_.ShuttingDown();
+                Exit();
+            }
             return 0;
         case WM_DESTROY:
             PostQuitMessage(0);

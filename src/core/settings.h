@@ -19,6 +19,13 @@ inline constexpr wchar_t kStartupApprovedKey[] =
 // The settings key, or the one in OBEX_SETTINGS_KEY when testing.
 const wchar_t* SettingsKey();
 
+// Reminders for the next unlock, kept if Obex or Windows closes. They only say
+// that something happened; no names, codes or passwords.
+inline constexpr DWORD kNoticeCode = 1;  // A new recovery code was shown and not confirmed
+inline constexpr DWORD kNoticeLost = 2;  // A password or a change couldn't be saved
+DWORD LoadNotices(const wchar_t* keyPath = SettingsKey());
+bool SaveNotices(DWORD notices, const wchar_t* keyPath = SettingsKey());
+
 struct Settings {
     Hotkey openHotkey{MOD_CONTROL | MOD_ALT, 'O'};
     int autoLockMinutes = 15;  // 0: never

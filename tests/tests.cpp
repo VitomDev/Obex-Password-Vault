@@ -717,6 +717,19 @@ TEST(HeldFileDeletesOnlyWhatItRead) {
     CHECK(writable());  // Closed again.
 }
 
+TEST(NoticesSurviveARestart) {
+    const wchar_t* key = L"Software\\Obex Password Vault Tests";
+    RegDeleteTreeW(HKEY_CURRENT_USER, key);
+    CHECK(LoadNotices(key) == 0);
+    CHECK(SaveNotices(kNoticeCode | kNoticeLost, key));
+    CHECK(LoadNotices(key) == (kNoticeCode | kNoticeLost));
+    CHECK(Settings().Save(key));  // Saving the settings keeps them.
+    CHECK(LoadNotices(key) == (kNoticeCode | kNoticeLost));
+    CHECK(SaveNotices(0, key));
+    CHECK(LoadNotices(key) == 0);
+    RegDeleteTreeW(HKEY_CURRENT_USER, key);
+}
+
 TEST(GeneratorRules) {
     GeneratorOptions options;
     options.length = 4;

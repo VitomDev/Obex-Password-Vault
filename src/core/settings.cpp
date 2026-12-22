@@ -25,6 +25,21 @@ const wchar_t* SettingsKey() {
     return key.c_str();
 }
 
+DWORD LoadNotices(const wchar_t* keyPath) {
+    DWORD notices = 0;
+    DWORD size = sizeof(notices);
+    if (RegGetValueW(HKEY_CURRENT_USER, keyPath, L"Notices", RRF_RT_REG_DWORD, nullptr, &notices, &size) != ERROR_SUCCESS) return 0;
+    return notices & (kNoticeCode | kNoticeLost);
+}
+
+bool SaveNotices(DWORD notices, const wchar_t* keyPath) {
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, keyPath, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) return false;
+    const bool saved = WriteDword(key, L"Notices", notices);
+    RegCloseKey(key);
+    return saved;
+}
+
 Settings Settings::Load(const wchar_t* keyPath) {
     Settings settings;
     HKEY key;
